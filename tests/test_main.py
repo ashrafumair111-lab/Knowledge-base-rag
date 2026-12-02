@@ -1,6 +1,7 @@
 import importlib
 import json
 import re
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +11,7 @@ from langchain_core.messages import AIMessage, AIMessageChunk
 
 import src.clients as clients
 import src.config as config
+import src.db.s3 as s3_db
 import src.services.answer_service as answer_service
 import src.services.embedder as embedder
 import src.utils.files as files
@@ -47,6 +49,13 @@ def test_safe_filename_rejects_unsupported_type():
     with pytest.raises(HTTPException) as exc:
         files.safe_filename("virus.exe")
     assert exc.value.status_code == 400
+
+
+def test_s3_client_uses_signature_v4(monkeypatch):
+    monkeypatch.setitem(sys.modules, "boto3", SimpleNamespace(client=lambda service, **kwargs: kwargs))
+    monkeypatch.setitem(sys.modules, "botocore.config", SimpleNamespace(Config=SimpleNamespace))
+
+    assert s3_db.s3()["config"].signature_version == "s3v4"
 
 
 def test_history_note_ignores_malformed_and_bounds_length():
