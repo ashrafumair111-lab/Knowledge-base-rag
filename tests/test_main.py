@@ -204,7 +204,7 @@ def signup_app(public_app, monkeypatch):
     monkeypatch.setattr(config, "PUBLIC_USERS_TABLE", "test-users", raising=False)
     users = {}
 
-    def create(name, record):
+    def create(name, record, *, display_name=None, email=None):
         if name in users:
             return False
         users[name] = record
@@ -220,44 +220,58 @@ def test_visitor_can_signup_logout_and_login(signup_app):
     m, client, users, _ = signup_app
     origin = {"Origin": "https://app.example.test"}
     assert 'action="/signup"' in client.get("/signup").text
-    data = {"username": "Visitor", "password": "a-long-fake-password"}
+    data = {"name": "Test Visitor", "email": "Visitor@gmail.example", "password": "a-long-fake-password"}
+    login = {"username": data["email"], "password": data["password"]}
+    account = "e:" + hashlib.sha256(data["email"].lower().encode()).hexdigest()
     signup = client.post("/signup", data=data, headers=origin, follow_redirects=False)
     assert signup.status_code == 303
-    assert users["visitor"].startswith("scrypt$")
-    assert data["password"] not in users["visitor"]
+    assert users[account].startswith("scrypt$")
+    assert data["password"] not in users[account]
     assert client.get("/").status_code == 200
 
     assert client.post("/logout", headers=origin, follow_redirects=False).status_code == 303
     assert client.get("/").status_code == 401
-    assert client.post("/login", data={**data, "password": "wrong-password"},
+    assert client.post("/login", data={**login, "password": "wrong-password"},
                        headers=origin, follow_redirects=False).status_code == 401
-    assert client.post("/login", data=data, headers=origin, follow_redirects=False).status_code == 303
+    assert client.post("/login", data=login, headers=origin, follow_redirects=False).status_code == 303
     assert client.get("/session/files", headers={"X-Session-Id": "victim"}).status_code == 200
     assert m.qdrant.scroll.call_args.kwargs["scroll_filter"].must[0].match.value == (
-        "account-" + hashlib.sha256(b"visitor").hexdigest()
+        "account-" + hashlib.sha256(account.encode()).hexdigest()
     )
 
 
 def test_signup_cannot_overwrite_an_existing_account(signup_app):
     _, client, users, _ = signup_app
     headers = {"Origin": "https://app.example.test"}
-    users["visitor"] = "existing-record"
-    data = {"username": "visitor", "password": "a-long-fake-password"}
+    account = "e:" + hashlib.sha256(b"visitor@example.test").hexdigest()
+    users[account] = "existing-record"
+    data = {"name": "Visitor", "email": "Visitor@Example.Test", "password": "a-long-fake-password"}
     assert client.post("/signup", data=data, headers=headers).status_code == 409
-    assert users["visitor"] == "existing-record"
-    assert client.post("/signup", data={**data, "username": "owner"}, headers=headers).status_code == 409
+    assert users[account] == "existing-record"
+    assert client.post("/signup", data={"username": "owner", "password": data["password"]}, headers=headers).status_code == 400
     assert "owner" not in users
 
 
 def test_signup_checks_input_origin_and_rate_limit(signup_app):
     _, client, users, limiter = signup_app
-    data = {"username": "visitor", "password": "short"}
+    data = {"name": "Visitor", "email": "visitor@example.test", "password": "short"}
     assert client.post("/signup", data=data, headers={"Origin": "https://other.example"}).status_code == 403
     assert client.post("/signup", data=data, headers={"Origin": "https://app.example.test"}).status_code == 400
     limiter.side_effect = [(True, 0), (False, 12)]
     assert client.post("/signup", data={**data, "password": "a-long-fake-password"},
                        headers={"Origin": "https://app.example.test"}).status_code == 429
     assert not users
+
+
+def test_legacy_username_still_logs_in_with_email_signup_enabled(signup_app):
+    from src.db import accounts
+
+    _, client, users, _ = signup_app
+    password = "a-long-fake-password"
+    users["old-visitor"] = accounts.hash_password(password)
+    response = client.post("/login", data={"username": "old-visitor", "password": password},
+                           headers={"Origin": "https://app.example.test"}, follow_redirects=False)
+    assert response.status_code == 303
 
 
 def test_local_config_ignores_public_auth_settings(monkeypatch):
@@ -282,9 +296,10 @@ def test_dynamodb_signup_condition_prevents_overwrites(monkeypatch):
                         SimpleNamespace(ClientError=ClientError, BotoCoreError=OSError))
     monkeypatch.setattr(accounts, "dynamo_client", lambda: fake)
     monkeypatch.setattr(config, "PUBLIC_USERS_TABLE", "test-users")
-    assert accounts.create("visitor", "fake-hash")
+    assert accounts.create("visitor", "fake-hash", display_name="Visitor", email="visitor@example.test")
     assert not accounts.create("visitor", "different-fake-hash")
     assert fake.put_item.call_args.kwargs["ConditionExpression"] == "attribute_not_exists(username)"
+    assert fake.put_item.call_args_list[0].kwargs["Item"]["email"] == {"S": "visitor@example.test"}
 
 
 def test_public_app_uses_account_not_client_session(public_app):

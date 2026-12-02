@@ -68,13 +68,16 @@ def get(username: str) -> str | None:
         raise AccountsUnavailable from None
 
 
-def create(username: str, record: str) -> bool:
+def create(username: str, record: str, *, display_name: str | None = None, email: str | None = None) -> bool:
     from botocore.exceptions import BotoCoreError, ClientError
 
+    item = {"username": {"S": username}, "password_hash": {"S": record}}
+    if email is not None and display_name is not None:
+        item.update({"email": {"S": email}, "display_name": {"S": display_name}})
     try:
         dynamo_client().put_item(
             TableName=config.PUBLIC_USERS_TABLE,
-            Item={"username": {"S": username}, "password_hash": {"S": record}},
+            Item=item,
             ConditionExpression="attribute_not_exists(username)",
         )
     except ClientError as exc:

@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ "Create account" if signup else "Sign in" }} · Knowledge Base</title>
+  <style>
+    * { box-sizing: border-box; }
+    :root { color-scheme: light; --ink: #152823; --muted: #52645e; --line: #d8e2dd; --green: #145c4e; }
+    body { margin: 0; min-height: 100svh; display: grid; place-items: center; padding: 24px; color: var(--ink);
+      font: 16px/1.55 system-ui, sans-serif; background: radial-gradient(ellipse at 0 0, #cfede4, transparent 54%), #eef3f0; }
+    .shell { display: grid; grid-template-columns: .95fr 1.05fr; width: min(880px, 100%); overflow: hidden;
+      background: #fff; border: 1px solid var(--line); border-radius: 24px; box-shadow: 0 24px 75px #19382b1a; }
+    .brand { background: #173e34; color: #eefaf5; padding: clamp(24px, 5vw, 48px); display: grid; align-content: space-between; gap: 38px; }
+    .mark { display: inline-grid; place-items: center; width: 42px; height: 42px; margin-right: 10px; border-radius: 12px;
+      background: #c7ebdf; color: #173e34; vertical-align: middle; }
+    .brand strong { font-size: 1rem; }
+    .brand h2 { margin: 0 0 10px; font-size: clamp(1.7rem, 4vw, 2.5rem); line-height: 1.12; letter-spacing: -.04em; }
+    .brand p { margin: 0; color: #c0d9d0; }
+    .auth { padding: clamp(24px, 5vw, 48px); }
+    h1 { margin: 0 0 6px; letter-spacing: -.035em; line-height: 1.2; font-size: clamp(1.65rem, 4vw, 2rem); }
+    .intro, .switch, .hint { color: var(--muted); margin: 0; }
+    form { display: grid; gap: 15px; margin-top: 22px; }
+    label { display: grid; gap: 5px; font-size: .9rem; font-weight: 650; }
+    input { width: 100%; min-height: 44px; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+      background: #fbfdfc; color: var(--ink); font: inherit; }
+    a { color: var(--green); font-weight: 650; text-underline-offset: 3px; }
+    input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid #258a73; outline-offset: 2px; }
+    .hint { font-size: .83rem; font-weight: 450; }
+    button { min-height: 46px; border: 0; border-radius: 10px; background: var(--green); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+    button:hover { background: #10483e; }
+    .switch { margin-top: 19px; font-size: .9rem; }
+    .error { border-radius: 10px; padding: 10px 12px; background: #fff1f0; color: #872730; font-size: .9rem; margin: 16px 0 0; }
+    @media (max-width: 680px) {
+      body { padding: 16px; }
+      .shell { grid-template-columns: 1fr; }
+      .brand { padding: 20px 24px; }
+      .brand div:last-child { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <aside class="brand">
+      <div><span class="mark" aria-hidden="true"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3h9l4 4v14H6zM15 3v5h4M9 12h7M9 16h7"/></svg></span><strong>Knowledge Base</strong></div>
+      <div><h2>Ask better questions about your documents.</h2><p>Upload files, find the important details, and return to your own workspace anytime.</p></div>
+    </aside>
+    <section class="auth" aria-labelledby="auth-title">
+      <h1 id="auth-title">{{ "Create your account" if signup else "Sign in to Knowledge Base" }}</h1>
+      <p class="intro">{{ "Set up your workspace to start asking questions." if signup else "Open your workspace and pick up where you left off." }}</p>
+      {% if message %}<p class="error" role="alert">{{ message }}</p>{% endif %}
+      <form method="post" action="{{ '/signup' if signup else '/login' }}">
+        {% if signup %}
+        <label>Full name<input name="name" autocomplete="name" maxlength="80" required></label>
+        <label>Email address<input type="email" name="email" autocomplete="email" maxlength="254" required></label>
+        {% else %}
+        <label>Email or username<input name="username" autocomplete="username" maxlength="254" autocapitalize="off" spellcheck="false" required></label>
+        {% endif %}
+        <label>Password<input name="password" type="password" autocomplete="{{ 'new-password' if signup else 'current-password' }}" maxlength="128"{% if signup %} minlength="12" aria-describedby="password-hint"{% endif %} required>
+          {% if signup %}<span class="hint" id="password-hint">Use at least 12 characters. Use a password different from your email account.</span>{% endif %}
+        </label>
+        <button type="submit">{{ "Create account" if signup else "Sign in" }}</button>
+      </form>
+      {% if signup_enabled %}
+      <p class="switch">{% if signup %}Already have an account? <a href="/">Sign in</a>{% else %}New here? <a href="/signup">Create an account</a>{% endif %}</p>
+      {% endif %}
+    </section>
+  </main>
+</body>
+</html>
