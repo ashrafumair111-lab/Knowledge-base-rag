@@ -199,15 +199,18 @@ locally and 4 MiB on Lambda; Lambda's signed S3 uploads accept up to 16 MiB and
 are bound to the selected file size and the session that requested the upload.
 
 Keep the Lambda URL private until a public deployment has been verified.
-Setting `PUBLIC_APP_ORIGIN` to the exact HTTPS origin enables an invite-only
-browser sign-in form with a secure, expiring session cookie. It requires all
-of the following Lambda settings:
+Setting `PUBLIC_APP_ORIGIN` to the exact HTTPS origin enables browser sign-in
+on Lambda only. Local mode still identifies each browser by its signed session
+cookie and does not prompt for credentials, even if the AWS variables are set.
+On Lambda, visitors can create their own username/password account when the
+users table is configured. All accounts have the same permissions.
 
 | Setting | Purpose |
 |---|---|
 | `PUBLIC_RATE_TABLE` | DynamoDB table with a string partition key `key`, TTL on `expires_at`, and `dynamodb:UpdateItem` permission scoped to this table. |
 | `PUBLIC_AUTH_KEY` | A separate 32-byte secret encoded as lowercase hex. |
-| `PUBLIC_ACCOUNT_HASHES` | JSON map of usernames to hex HMAC-SHA256 digests. The key is the UTF-8 `PUBLIC_AUTH_KEY` value and the message is `username:password`; use a different random URL-safe 32-byte password for each account. |
+| `PUBLIC_USERS_TABLE` | DynamoDB users table with string partition key `username` and scoped `dynamodb:GetItem` and `dynamodb:PutItem` permissions. Enables self-signup. Stores salted scrypt hashes only. |
+| `PUBLIC_ACCOUNT_HASHES` | Optional legacy invite credentials map. Keeping it during rollout preserves access to documents belonging to the existing account. |
 
 Public mode ignores client-selected session IDs and fails closed if its
 shared rate limiter is unavailable. Local/private mode is unchanged if

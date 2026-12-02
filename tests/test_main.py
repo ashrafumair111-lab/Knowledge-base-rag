@@ -196,6 +196,97 @@ def test_browser_sign_in_rejects_cross_origin(public_app):
     assert "set-cookie" not in response.headers
 
 
+@pytest.fixture
+def signup_app(public_app, monkeypatch):
+    from src.db import accounts
+
+    (m, _), _, limiter = public_app
+    monkeypatch.setattr(config, "PUBLIC_USERS_TABLE", "test-users", raising=False)
+    users = {}
+
+    def create(name, record):
+        if name in users:
+            return False
+        users[name] = record
+        return True
+
+    monkeypatch.setattr(accounts, "create", create)
+    monkeypatch.setattr(accounts, "get", users.get)
+    client = TestClient(m.app, base_url="https://app.example.test")
+    return m, client, users, limiter
+
+
+def test_visitor_can_signup_logout_and_login(signup_app):
+    m, client, users, _ = signup_app
+    origin = {"Origin": "https://app.example.test"}
+    assert 'action="/signup"' in client.get("/signup").text
+    data = {"username": "Visitor", "password": "a-long-fake-password"}
+    signup = client.post("/signup", data=data, headers=origin, follow_redirects=False)
+    assert signup.status_code == 303
+    assert users["visitor"].startswith("scrypt$")
+    assert data["password"] not in users["visitor"]
+    assert client.get("/").status_code == 200
+
+    assert client.post("/logout", headers=origin, follow_redirects=False).status_code == 303
+    assert client.get("/").status_code == 401
+    assert client.post("/login", data={**data, "password": "wrong-password"},
+                       headers=origin, follow_redirects=False).status_code == 401
+    assert client.post("/login", data=data, headers=origin, follow_redirects=False).status_code == 303
+    assert client.get("/session/files", headers={"X-Session-Id": "victim"}).status_code == 200
+    assert m.qdrant.scroll.call_args.kwargs["scroll_filter"].must[0].match.value == (
+        "account-" + hashlib.sha256(b"visitor").hexdigest()
+    )
+
+
+def test_signup_cannot_overwrite_an_existing_account(signup_app):
+    _, client, users, _ = signup_app
+    headers = {"Origin": "https://app.example.test"}
+    users["visitor"] = "existing-record"
+    data = {"username": "visitor", "password": "a-long-fake-password"}
+    assert client.post("/signup", data=data, headers=headers).status_code == 409
+    assert users["visitor"] == "existing-record"
+    assert client.post("/signup", data={**data, "username": "owner"}, headers=headers).status_code == 409
+    assert "owner" not in users
+
+
+def test_signup_checks_input_origin_and_rate_limit(signup_app):
+    _, client, users, limiter = signup_app
+    data = {"username": "visitor", "password": "short"}
+    assert client.post("/signup", data=data, headers={"Origin": "https://other.example"}).status_code == 403
+    assert client.post("/signup", data=data, headers={"Origin": "https://app.example.test"}).status_code == 400
+    limiter.side_effect = [(True, 0), (False, 12)]
+    assert client.post("/signup", data={**data, "password": "a-long-fake-password"},
+                       headers={"Origin": "https://app.example.test"}).status_code == 429
+    assert not users
+
+
+def test_local_config_ignores_public_auth_settings(monkeypatch):
+    monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
+    monkeypatch.setenv("PUBLIC_APP_ORIGIN", "https://app.example.test")
+    monkeypatch.setenv("PUBLIC_USERS_TABLE", "some-cloud-table")
+    spec = importlib.util.spec_from_file_location("local_config_check", config.__file__)
+    local = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(local)
+    assert not local.PUBLIC_APP_ORIGIN and not local.PUBLIC_USERS_TABLE
+
+
+def test_dynamodb_signup_condition_prevents_overwrites(monkeypatch):
+    from src.db import accounts
+
+    class ClientError(Exception):
+        response = {"Error": {"Code": "ConditionalCheckFailedException"}}
+
+    fake = MagicMock()
+    fake.put_item.side_effect = [None, ClientError()]
+    monkeypatch.setitem(sys.modules, "botocore.exceptions",
+                        SimpleNamespace(ClientError=ClientError, BotoCoreError=OSError))
+    monkeypatch.setattr(accounts, "dynamo_client", lambda: fake)
+    monkeypatch.setattr(config, "PUBLIC_USERS_TABLE", "test-users")
+    assert accounts.create("visitor", "fake-hash")
+    assert not accounts.create("visitor", "different-fake-hash")
+    assert fake.put_item.call_args.kwargs["ConditionExpression"] == "attribute_not_exists(username)"
+
+
 def test_public_app_uses_account_not_client_session(public_app):
     (m, client), auth, _ = public_app
     response = client.get("/session/files", headers={"Authorization": auth, "X-Session-Id": "victim"})
@@ -248,7 +339,7 @@ def test_rate_limit_uses_shared_conditional_counter(monkeypatch):
     counter = MagicMock()
     counter.update_item.side_effect = [None, ClientError()]
     monkeypatch.setitem(sys.modules, "botocore.exceptions", exceptions)
-    monkeypatch.setattr(rate_limits, "rate_client", lambda: counter)
+    monkeypatch.setattr(rate_limits, "dynamo_client", lambda: counter)
     monkeypatch.setattr(rate_limits.time, "time", lambda: 125)
     monkeypatch.setattr(config, "PUBLIC_RATE_TABLE", "rate-test")
 
