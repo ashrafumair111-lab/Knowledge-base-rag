@@ -172,6 +172,30 @@ def test_public_app_rejects_wrong_password(public_app):
     m.qdrant.scroll.assert_not_called()
 
 
+def test_browser_sign_in_uses_form_and_secure_cookie(public_app):
+    (m, _), _, _ = public_app
+    client = TestClient(m.app, base_url="https://app.example.test")
+    landing = client.get("/")
+    assert landing.status_code == 401 and '<form method="post" action="/login">' in landing.text
+    response = client.post("/login", data={"username": "owner", "password": "a" * 43},
+                           headers={"Origin": "https://app.example.test"}, follow_redirects=False)
+    assert response.status_code == 303
+    cookie = response.headers["set-cookie"].lower()
+    assert "__host-kb_login=" in cookie and "httponly" in cookie and "secure" in cookie
+    assert client.get("/").status_code == 200
+    assert client.post("/logout", headers={"Origin": "https://app.example.test"},
+                       follow_redirects=False).status_code == 303
+    assert client.get("/").status_code == 401
+
+
+def test_browser_sign_in_rejects_cross_origin(public_app):
+    (_, client), _, _ = public_app
+    response = client.post("/login", data={"username": "owner", "password": "a" * 43},
+                           headers={"Origin": "https://untrusted.example"})
+    assert response.status_code == 403
+    assert "set-cookie" not in response.headers
+
+
 def test_public_app_uses_account_not_client_session(public_app):
     (m, client), auth, _ = public_app
     response = client.get("/session/files", headers={"Authorization": auth, "X-Session-Id": "victim"})
