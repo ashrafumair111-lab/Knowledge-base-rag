@@ -112,3 +112,18 @@ jobs:
             jq -e '.statusCode == 200 and (.headers["content-type"] | startswith("text/html")) and (.body | contains("Ask your documents"))' "$result"
           fi
           echo "Private Lambda smoke test passed." >> "$GITHUB_STEP_SUMMARY"
+
+      # Public URL alias se juda hai; sirf sign-in wala, smoke-tested image hi wahan jaye.
+      - name: Release to the public browser alias
+        env:
+          IMAGE_URI: ${{ steps.image.outputs.uri }}
+        run: |
+          public_origin=$(aws lambda get-function-configuration --function-name "$FUNCTION_NAME" \
+            --query Environment.Variables.PUBLIC_APP_ORIGIN --output text)
+          [[ -n "$public_origin" && "$public_origin" != "None" ]] || { echo "PUBLIC_APP_ORIGIN missing; not releasing."; exit 1; }
+          read -r version sha < <(aws lambda publish-version --function-name "$FUNCTION_NAME" \
+            --description "$GITHUB_SHA run $GITHUB_RUN_ID" --query '[Version,CodeSha256]' --output text)
+          [[ "sha256:$sha" == "${IMAGE_URI##*@}" ]]
+          aws lambda update-alias --function-name "$FUNCTION_NAME" --name browser \
+            --function-version "$version" --query FunctionVersion --output text
+          echo "Public browser alias now serves version $version." >> "$GITHUB_STEP_SUMMARY"

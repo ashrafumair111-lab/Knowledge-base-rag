@@ -190,7 +190,10 @@ GitHub Actions runs the same command on every pull request and on every push to 
 After tests pass on `main`, the deployment job waits for approval in the GitHub
 Actions run under **Review deployments**. Once approved, it uses GitHub OIDC
 to push the image to ECR, updates the Sydney Lambda by image digest, and checks
-the home page with a private Lambda invocation. Pull requests only run tests.
+the home page with a private Lambda invocation. It then publishes a Lambda
+version and points the `browser` alias, which serves the public Function URL,
+at it; the release stops if browser sign-in is not configured. Roll back by
+pointing `browser` at the previous version. Pull requests only run tests.
 
 ### Browser access and upload limits
 
