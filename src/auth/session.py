@@ -32,5 +32,7 @@ def session_id(
     Browser cookie se chalta hai, isliye refresh par uploads wahin rehte hain aur har visitor ka
     knowledge base alag rehta hai. Dono na ho (curl) to purana shared "default" session.
     """
+    if account_sid := getattr(request.state, "account_sid", None):
+        return account_sid
     sid = x_session_id or getattr(request.state, "sid", None)
     return (sid or "default").strip()[:64] or "default"

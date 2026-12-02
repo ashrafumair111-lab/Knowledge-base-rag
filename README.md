@@ -192,6 +192,26 @@ Actions run under **Review deployments**. Once approved, it uses GitHub OIDC
 to push the image to ECR, updates the Sydney Lambda by image digest, and checks
 the home page with a private Lambda invocation. Pull requests only run tests.
 
+### Browser access and upload limits
+
+Local uploads still go to `uploads/`. Direct uploads are capped at 16 MiB
+locally and 4 MiB on Lambda; Lambda's signed S3 uploads accept up to 16 MiB and
+are bound to the selected file size and the session that requested the upload.
+
+Keep the Lambda URL private until a public deployment has been verified.
+Setting `PUBLIC_APP_ORIGIN` to the exact HTTPS origin enables invite-only HTTP
+Basic sign-in. It requires all of the following Lambda settings:
+
+| Setting | Purpose |
+|---|---|
+| `PUBLIC_RATE_TABLE` | DynamoDB table with a string partition key `key`, TTL on `expires_at`, and `dynamodb:UpdateItem` permission scoped to this table. |
+| `PUBLIC_AUTH_KEY` | A separate 32-byte secret encoded as lowercase hex. |
+| `PUBLIC_ACCOUNT_HASHES` | JSON map of usernames to hex HMAC-SHA256 digests. The key is the UTF-8 `PUBLIC_AUTH_KEY` value and the message is `username:password`; use a different random URL-safe 32-byte password for each account. |
+
+Public mode ignores client-selected session IDs and fails closed if its
+shared rate limiter is unavailable. Local/private mode is unchanged if
+`PUBLIC_APP_ORIGIN` is unset.
+
 ---
 
 ## API reference
