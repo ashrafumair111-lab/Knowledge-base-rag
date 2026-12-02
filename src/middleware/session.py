@@ -5,11 +5,14 @@ import uuid
 from starlette.requests import Request
 
 from src.auth.session import sign_sid, verify_sid
+from src import config
 from src.config import SESSION_COOKIE, SESSION_MAX_AGE
 
 
 async def session_cookie(request: Request, call_next):
     """Browser ko signed session cookie do/refresh karo; API clients (header ya bina cookie) ko nahi."""
+    if config.PUBLIC_APP_ORIGIN:
+        return await call_next(request)
     path = request.url.path
     sid = verify_sid(request.cookies.get(SESSION_COOKIE))
     is_browser = path == "/" or "sec-fetch-mode" in request.headers  # curl ye header nahi bhejta

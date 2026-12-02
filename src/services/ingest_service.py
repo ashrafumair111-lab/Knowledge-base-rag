@@ -138,6 +138,6 @@ def ingest_bytes(filename: str, data: bytes, sid: str) -> dict:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
     config.UPLOAD_DIR.mkdir(exist_ok=True)
     dest = config.UPLOAD_DIR / filename
-    dest.write_bytes(data)
     with registry_lock:
+        dest.write_bytes(data)
         return ingest_file(dest, sha256_bytes(data), sid)

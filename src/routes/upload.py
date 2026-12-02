@@ -15,8 +15,8 @@ def upload_endpoint(file: UploadFile = File(...), sid: str = Depends(session_id)
 
 
 @router.post("/presign")
-def presign_endpoint(body: PresignRequest) -> dict:
-    return upload_controller.presign_endpoint(body)
+def presign_endpoint(body: PresignRequest, sid: str = Depends(session_id)) -> dict:
+    return upload_controller.presign_endpoint(body, sid)
 
 
 @router.post("/upload-s3")

@@ -4,10 +4,13 @@ Ye module sabse neeche hai - kisi bhi doosre app module ko import nahi karta,
 isliye yahan se shuru karna safe hai (koi circular import nahi).
 """
 
+import json
 import os
+import re
 import secrets
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
@@ -38,6 +41,9 @@ USE_S3 = ON_LAMBDA and bool(S3_BUCKET)
 
 # Sirf yehi file types accept hote hain (pypdf / plain text)
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".md", ".markdown"}
+S3_UPLOAD_MAX_BYTES = 16 * 1024 * 1024
+# Mangum receives multipart bodies base64-encoded on Lambda.
+DIRECT_UPLOAD_MAX_BYTES = 4 * 1024 * 1024 if ON_LAMBDA else S3_UPLOAD_MAX_BYTES
 
 # Chunk ka point ID uske text se banta hai (deterministic) -> overwrite/upsert reliable.
 # NOTE: ye UUID ek baar set karne ke baad KABHI change nahi karni.
@@ -57,6 +63,33 @@ SESSION_SECRET = (
     if ON_LAMBDA
     else os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
 )
+
+# Setting the HTTPS origin enables invite-only browser access. Never enable it
+# without the shared rate-limit store and a separate account-signing key.
+PUBLIC_APP_ORIGIN = os.environ.get("PUBLIC_APP_ORIGIN", "")
+PUBLIC_ACCOUNT_HASHES = {}
+PUBLIC_AUTH_KEY = ""
+PUBLIC_RATE_TABLE = ""
+if PUBLIC_APP_ORIGIN:
+    origin = urlsplit(PUBLIC_APP_ORIGIN)
+    if origin.scheme != "https" or not origin.hostname or origin.username or origin.path or origin.query or origin.fragment:
+        raise ValueError("PUBLIC_APP_ORIGIN must be an HTTPS origin with no trailing slash")
+    PUBLIC_AUTH_KEY = os.environ["PUBLIC_AUTH_KEY"]
+    PUBLIC_RATE_TABLE = os.environ["PUBLIC_RATE_TABLE"]
+    PUBLIC_ACCOUNT_HASHES = json.loads(os.environ["PUBLIC_ACCOUNT_HASHES"])
+    if (
+        not re.fullmatch(r"[0-9a-f]{64}", PUBLIC_AUTH_KEY)
+        or not PUBLIC_RATE_TABLE
+        or not isinstance(PUBLIC_ACCOUNT_HASHES, dict)
+        or not PUBLIC_ACCOUNT_HASHES
+        or any(
+            not re.fullmatch(r"[a-z0-9_-]{1,32}", name)
+            or not isinstance(digest, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            for name, digest in PUBLIC_ACCOUNT_HASHES.items()
+        )
+    ):
+        raise ValueError("Invalid public sign-in or rate limit configuration")
 
 # Rerank score (0-1) se kam wale chunks ko "source" nahi gina jaata - weak match citation nahi banta
 SOURCE_MIN_SCORE = 0.3

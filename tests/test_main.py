@@ -1,8 +1,13 @@
+import base64
+import hashlib
+import hmac
 import importlib
+import io
 import json
 import re
 import sys
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from fastapi import HTTPException
@@ -56,6 +61,179 @@ def test_s3_client_uses_signature_v4(monkeypatch):
     monkeypatch.setitem(sys.modules, "botocore.config", SimpleNamespace(Config=SimpleNamespace))
 
     assert s3_db.s3()["config"].signature_version == "s3v4"
+
+
+@pytest.fixture
+def upload_bucket(monkeypatch):
+    client = MagicMock()
+    client.generate_presigned_url.return_value = "https://example.invalid/upload"
+    monkeypatch.setattr(s3_db, "USE_S3", True)
+    monkeypatch.setattr(s3_db, "s3", lambda: client)
+    monkeypatch.setattr(config, "S3_BUCKET", "test-bucket")
+    monkeypatch.setattr(config, "S3_UPLOAD_MAX_BYTES", 32, raising=False)
+    return client
+
+
+def test_direct_upload_rejects_oversized_file(app_env, monkeypatch):
+    m, client = app_env
+    monkeypatch.setattr(config, "DIRECT_UPLOAD_MAX_BYTES", 8, raising=False)
+    assert upload(client, "oversized.txt", b"123456789").status_code == 413
+    m.vector_store.add_documents.assert_not_called()
+
+
+def test_upload_rejects_oversized_multipart_before_parsing(app_env, monkeypatch):
+    _, client = app_env
+    monkeypatch.setattr(config, "DIRECT_UPLOAD_MAX_BYTES", 8, raising=False)
+    response = client.post("/upload", content=b"x" * (128 * 1024), headers={"Content-Type": "multipart/form-data"})
+    assert response.status_code == 413
+
+
+def test_upload_rejects_oversized_body_without_content_length(app_env, monkeypatch):
+    _, client = app_env
+    monkeypatch.setattr(config, "DIRECT_UPLOAD_MAX_BYTES", 8)
+    body = iter([
+        b'--test\r\nContent-Disposition: form-data; name="file"; filename="demo.txt"\r\n\r\n',
+        b"x" * (65 * 1024),
+        b"\r\n--test--\r\n",
+    ])
+    response = client.post("/upload", content=body, headers={"Content-Type": "multipart/form-data; boundary=test"})
+    assert response.status_code == 413
+
+
+@pytest.mark.parametrize("size", [0, -1, 33])
+def test_presign_rejects_invalid_size(app_env, upload_bucket, size):
+    _, client = app_env
+    response = client.post("/presign", json={"filename": "demo.txt", "size": size})
+    assert response.status_code in (413, 422)
+    upload_bucket.generate_presigned_url.assert_not_called()
+
+
+def test_presign_signs_length_and_blocks_reuse_by_another_session(app_env, upload_bucket):
+    _, client = app_env
+    response = client.post("/presign", json={"filename": "demo.txt", "size": 4}, headers={"X-Session-Id": "owner"})
+    assert response.status_code == 200
+    key = response.json()["key"]
+    assert upload_bucket.generate_presigned_url.call_args.kwargs["Params"]["ContentLength"] == 4
+    response = client.post("/upload-s3", json={"key": key}, headers={"X-Session-Id": "other"})
+    assert response.status_code == 404
+    upload_bucket.get_object.assert_not_called()
+
+
+def test_s3_upload_rejects_oversized_object_before_reading(app_env, upload_bucket):
+    m, client = app_env
+    headers = {"X-Session-Id": "owner"}
+    key = client.post("/presign", json={"filename": "demo.txt", "size": 4}, headers=headers).json()["key"]
+    stream = MagicMock()
+    upload_bucket.get_object.return_value = {"ContentLength": 33, "Body": stream}
+    assert client.post("/upload-s3", json={"key": key}, headers=headers).status_code == 413
+    stream.read.assert_not_called()
+    stream.close.assert_called_once()
+    m.vector_store.add_documents.assert_not_called()
+
+
+def test_s3_upload_ingests_signed_object_for_its_owner(app_env, upload_bucket):
+    _, client = app_env
+    headers = {"X-Session-Id": "owner"}
+    key = client.post("/presign", json={"filename": "demo.txt", "size": 4}, headers=headers).json()["key"]
+    upload_bucket.get_object.return_value = {"ContentLength": 4, "Body": io.BytesIO(b"text")}
+    response = client.post("/upload-s3", json={"key": key}, headers=headers)
+    assert response.status_code == 200
+    assert response.json()["source"] == "demo.txt"
+
+
+@pytest.fixture
+def public_app(app_env, monkeypatch):
+    from src.middleware import public_access
+
+    secret = "test-sign-in-key"
+    password = "a" * 43
+    digest = hmac.digest(secret.encode(), f"owner:{password}".encode(), "sha256").hex()
+    monkeypatch.setattr(config, "PUBLIC_APP_ORIGIN", "https://app.example.test", raising=False)
+    monkeypatch.setattr(config, "PUBLIC_ACCOUNT_HASHES", {"owner": digest}, raising=False)
+    monkeypatch.setattr(config, "PUBLIC_AUTH_KEY", secret, raising=False)
+    limiter = MagicMock(return_value=(True, 30))
+    monkeypatch.setattr(public_access, "consume", limiter)
+    auth = "Basic " + base64.b64encode(f"owner:{password}".encode()).decode()
+    return app_env, auth, limiter
+
+
+def test_public_app_requires_login_before_accessing_files(public_app):
+    (m, client), _, _ = public_app
+    response = client.get("/session/files", headers={"X-Session-Id": "victim"})
+    assert response.status_code == 401
+    assert response.headers["WWW-Authenticate"].startswith("Basic")
+    m.qdrant.scroll.assert_not_called()
+
+
+def test_public_app_rejects_wrong_password(public_app):
+    (m, client), _, _ = public_app
+    bad_auth = "Basic " + base64.b64encode(("owner:" + "b" * 43).encode()).decode()
+    assert client.get("/", headers={"Authorization": bad_auth}).status_code == 401
+    m.qdrant.scroll.assert_not_called()
+
+
+def test_public_app_uses_account_not_client_session(public_app):
+    (m, client), auth, _ = public_app
+    response = client.get("/session/files", headers={"Authorization": auth, "X-Session-Id": "victim"})
+    assert response.status_code == 200
+    expected = "account-" + hashlib.sha256(b"owner").hexdigest()
+    conditions = m.qdrant.scroll.call_args.kwargs["scroll_filter"].must
+    assert conditions[0].match.value == expected
+
+
+def test_public_app_rejects_forged_origin_on_post(public_app):
+    (m, client), auth, _ = public_app
+    response = client.post("/api", json={"input": "hello"}, headers={"Authorization": auth, "Origin": "https://other.example.test"})
+    assert response.status_code == 403
+    assert not m.llm.calls
+
+
+def test_public_app_throttles_before_authentication(public_app):
+    (m, client), _, limiter = public_app
+    limiter.return_value = (False, 30)
+    response = client.get("/session/files")
+    assert response.status_code == 429 and response.headers["Retry-After"] == "30"
+    m.qdrant.scroll.assert_not_called()
+
+
+def test_public_app_throttles_chat_per_account(public_app):
+    (m, client), auth, limiter = public_app
+    limiter.side_effect = [(True, 0), (False, 19)]
+    response = client.post("/api", json={"input": "hello"}, headers={"Authorization": auth, "Origin": "https://app.example.test"})
+    assert response.status_code == 429 and response.headers["Retry-After"] == "19"
+    assert limiter.call_args.args[0] == "chat"
+    assert not m.llm.calls
+
+
+def test_public_app_fails_closed_when_rate_limiter_is_unavailable(public_app):
+    from src.db.rate_limits import RateLimitUnavailable
+
+    (m, client), auth, limiter = public_app
+    limiter.side_effect = RateLimitUnavailable
+    assert client.get("/session/files", headers={"Authorization": auth}).status_code == 503
+    m.qdrant.scroll.assert_not_called()
+
+
+def test_rate_limit_uses_shared_conditional_counter(monkeypatch):
+    from src.db import rate_limits
+
+    class ClientError(Exception):
+        response = {"Error": {"Code": "ConditionalCheckFailedException"}}
+
+    exceptions = SimpleNamespace(ClientError=ClientError, BotoCoreError=OSError)
+    counter = MagicMock()
+    counter.update_item.side_effect = [None, ClientError()]
+    monkeypatch.setitem(sys.modules, "botocore.exceptions", exceptions)
+    monkeypatch.setattr(rate_limits, "rate_client", lambda: counter)
+    monkeypatch.setattr(rate_limits.time, "time", lambda: 125)
+    monkeypatch.setattr(config, "PUBLIC_RATE_TABLE", "rate-test")
+
+    assert rate_limits.consume("chat", "user", 12) == (True, 0)
+    assert rate_limits.consume("chat", "user", 12) == (False, 55)
+    first, second = (call.kwargs for call in counter.update_item.call_args_list)
+    assert first["Key"] == second["Key"]
+    assert first["ExpressionAttributeValues"][":maximum"] == {"N": "12"}
+    assert first["ConditionExpression"] == "attribute_not_exists(hits) OR hits < :maximum"
 
 
 def test_history_note_ignores_malformed_and_bounds_length():

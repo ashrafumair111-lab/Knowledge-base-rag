@@ -104,5 +104,11 @@ jobs:
             --payload '{"version":"2.0","rawPath":"/","rawQueryString":"","headers":{"host":"ragchatbot.test"},"requestContext":{"http":{"method":"GET","path":"/","sourceIp":"127.0.0.1"}},"isBase64Encoded":false}' \
             --query '{StatusCode:StatusCode,FunctionError:FunctionError}' --output json \
             "$result" | jq -e '.StatusCode == 200 and .FunctionError == null'
-          jq -e '.statusCode == 200 and (.headers["content-type"] | startswith("text/html")) and (.body | contains("Ask your documents"))' "$result"
+          public_origin=$(aws lambda get-function-configuration --function-name "$FUNCTION_NAME" \
+            --query Environment.Variables.PUBLIC_APP_ORIGIN --output text)
+          if [[ -n "$public_origin" && "$public_origin" != "None" ]]; then
+            jq -e '.statusCode == 401 and (.headers["www-authenticate"] | startswith("Basic "))' "$result"
+          else
+            jq -e '.statusCode == 200 and (.headers["content-type"] | startswith("text/html")) and (.body | contains("Ask your documents"))' "$result"
+          fi
           echo "Private Lambda smoke test passed." >> "$GITHUB_STEP_SUMMARY"

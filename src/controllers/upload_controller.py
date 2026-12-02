@@ -1,7 +1,9 @@
 """Upload controllers: direct upload + presigned S3 upload."""
 
+import hashlib
+import re
 import uuid
-from pathlib import Path
+from contextlib import closing
 
 from fastapi import HTTPException, UploadFile
 
@@ -14,20 +16,29 @@ from src.utils.files import safe_filename
 
 def upload_endpoint(file: UploadFile, sid: str) -> dict:
     """User ki file lekar Qdrant mein ingest karta hai (skip / ingest / overwrite)."""
-    return ingest_service.ingest_bytes(safe_filename(file.filename), file.file.read(), sid)
+    filename = safe_filename(file.filename)
+    limit = config.DIRECT_UPLOAD_MAX_BYTES
+    data = file.file.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(status_code=413, detail="File exceeds the direct upload size limit")
+    return ingest_service.ingest_bytes(filename, data, sid)
 
 
-def presign_endpoint(body: PresignRequest) -> dict:
+def upload_prefix(sid: str) -> str:
+    return f"uploads/{hashlib.sha256(sid.encode()).hexdigest()}/"
+
+
+def presign_endpoint(body: PresignRequest, sid: str) -> dict:
     """Browser ko temporary S3 PUT URL - badi files Lambda ke 6MB limit se bach jati hain."""
     s3_db.require_s3()
     filename = safe_filename(body.filename)
-    if body.size and body.size > 200 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File too large (max 200 MB)")
+    if body.size > config.S3_UPLOAD_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="File exceeds the S3 upload size limit")
 
-    key = f"uploads/{uuid.uuid4().hex}-{filename}"
+    key = f"{upload_prefix(sid)}{uuid.uuid4().hex}-{filename}"
     url = s3_db.s3().generate_presigned_url(
         "put_object",
-        Params={"Bucket": config.S3_BUCKET, "Key": key},
+        Params={"Bucket": config.S3_BUCKET, "Key": key, "ContentLength": body.size},
         ExpiresIn=300,
     )
     return {"upload_url": url, "key": key}
@@ -36,10 +47,25 @@ def presign_endpoint(body: PresignRequest) -> dict:
 def upload_s3_endpoint(body: UploadS3Request, sid: str) -> dict:
     """Browser S3 me file daal chuka hai - yahan S3 se padh kar ingest hota hai."""
     s3_db.require_s3()
-    if not body.key.startswith("uploads/"):
-        raise HTTPException(status_code=400, detail="Invalid upload key")
+    prefix = upload_prefix(sid)
+    match = (
+        re.fullmatch(r"[a-f0-9]{32}-([^/\\]+)", body.key[len(prefix):])
+        if body.key.startswith(prefix) else None
+    )
+    if not match:
+        raise HTTPException(status_code=404, detail="Upload not found")
 
-    data = s3_db.s3().get_object(Bucket=config.S3_BUCKET, Key=body.key)["Body"].read()
-    # presign ne "<uuid>-<filename>" banaya tha - asli naam wapas nikaalo
-    filename = safe_filename(Path(body.key).name.split("-", 1)[-1])
+    filename = safe_filename(match[1])
+    limit = config.S3_UPLOAD_MAX_BYTES
+    client = s3_db.s3()
+    try:
+        obj = client.get_object(Bucket=config.S3_BUCKET, Key=body.key)
+    except client.exceptions.NoSuchKey as exc:
+        raise HTTPException(status_code=404, detail="Upload not found") from exc
+    with closing(obj["Body"]) as stream:
+        if obj["ContentLength"] > limit:
+            raise HTTPException(status_code=413, detail="File exceeds the S3 upload size limit")
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise HTTPException(status_code=413, detail="File exceeds the S3 upload size limit")
     return ingest_service.ingest_bytes(filename, data, sid)
