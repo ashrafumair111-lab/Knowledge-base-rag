@@ -15,7 +15,7 @@ class RateLimitUnavailable(RuntimeError):
 
 
 @lru_cache(maxsize=1)
-def rate_client():
+def dynamo_client():
     import boto3
     from botocore.config import Config
 
@@ -31,7 +31,7 @@ def consume(bucket: str, identity: str, maximum: int) -> tuple[bool, int]:
     window_end = window_start + WINDOW_SECONDS
     identifier = hashlib.sha256(identity.encode()).hexdigest()
     try:
-        rate_client().update_item(
+        dynamo_client().update_item(
             TableName=config.PUBLIC_RATE_TABLE,
             Key={"key": {"S": f"{bucket}:{identifier}:{window_start}"}},
             UpdateExpression="SET expires_at = :expiry ADD hits :one",

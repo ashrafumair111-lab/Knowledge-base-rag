@@ -64,24 +64,25 @@ SESSION_SECRET = (
     else os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
 )
 
-# Setting the HTTPS origin enables invite-only browser access. Never enable it
-# without the shared rate-limit store and a separate account-signing key.
-PUBLIC_APP_ORIGIN = os.environ.get("PUBLIC_APP_ORIGIN", "")
+# Public browser access is a Lambda-only feature; local sessions remain anonymous.
+PUBLIC_APP_ORIGIN = os.environ.get("PUBLIC_APP_ORIGIN", "") if ON_LAMBDA else ""
 PUBLIC_ACCOUNT_HASHES = {}
 PUBLIC_AUTH_KEY = ""
 PUBLIC_RATE_TABLE = ""
+PUBLIC_USERS_TABLE = ""
 if PUBLIC_APP_ORIGIN:
     origin = urlsplit(PUBLIC_APP_ORIGIN)
     if origin.scheme != "https" or not origin.hostname or origin.username or origin.path or origin.query or origin.fragment:
         raise ValueError("PUBLIC_APP_ORIGIN must be an HTTPS origin with no trailing slash")
     PUBLIC_AUTH_KEY = os.environ["PUBLIC_AUTH_KEY"]
     PUBLIC_RATE_TABLE = os.environ["PUBLIC_RATE_TABLE"]
-    PUBLIC_ACCOUNT_HASHES = json.loads(os.environ["PUBLIC_ACCOUNT_HASHES"])
+    PUBLIC_USERS_TABLE = os.environ.get("PUBLIC_USERS_TABLE", "")
+    PUBLIC_ACCOUNT_HASHES = json.loads(os.environ.get("PUBLIC_ACCOUNT_HASHES", "{}"))
     if (
         not re.fullmatch(r"[0-9a-f]{64}", PUBLIC_AUTH_KEY)
         or not PUBLIC_RATE_TABLE
         or not isinstance(PUBLIC_ACCOUNT_HASHES, dict)
-        or not PUBLIC_ACCOUNT_HASHES
+        or not (PUBLIC_ACCOUNT_HASHES or PUBLIC_USERS_TABLE)
         or any(
             not re.fullmatch(r"[a-z0-9_-]{1,32}", name)
             or not isinstance(digest, str)
