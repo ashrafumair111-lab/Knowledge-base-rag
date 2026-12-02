@@ -1,18 +1,19 @@
 name: CI
 
-# PR aur main push par tests; deployment filhaal disabled hai.
+# PR aur main push par tests. Main deploy se pehle production approval chahiye.
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# Ek hi branch par purana run cancel ho jaye (naye commit ka wait na ho)
+# Purane PR runs cancel karo, lekin chalti hui Lambda deployment nahi.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -38,3 +39,70 @@ jobs:
       # is liye koi secret ya real service ki zaroorat nahi.
       - name: Run tests
         run: uv run pytest -q
+
+  deploy:
+    name: Deploy to Lambda
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    environment: production
+    concurrency:
+      group: ragchatbot-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-southeast-2
+      AWS_ACCOUNT: '227864520004'
+      FUNCTION_NAME: ragchatbot
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: aws-actions/configure-aws-credentials@a7f813323b74cca5ad725a7438839cc3654d731d # v6
+        with:
+          aws-region: ${{ env.AWS_REGION }}
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT }}:role/ragchatbot-github-deploy
+          allowed-account-ids: ${{ env.AWS_ACCOUNT }}
+          role-session-name: ragchatbot-${{ github.run_id }}
+
+      - name: Build and push the Lambda image
+        id: image
+        run: |
+          registry="$AWS_ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+          tag="sha-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          image="$registry/ragchatbot:$tag"
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+          docker build --platform linux/amd64 --provenance=false --sbom=false -f dockerfile -t "$image" .
+          docker push "$image"
+          digest=$(aws ecr describe-images --repository-name ragchatbot \
+            --image-ids "imageTag=$tag" --query 'imageDetails[0].imageDigest' --output text)
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "uri=$registry/ragchatbot@$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy by image digest
+        env:
+          IMAGE_URI: ${{ steps.image.outputs.uri }}
+        run: |
+          aws lambda wait function-updated --function-name "$FUNCTION_NAME"
+          aws lambda update-function-code --function-name "$FUNCTION_NAME" \
+            --image-uri "$IMAGE_URI" --query LastUpdateStatus --output text
+          aws lambda wait function-updated --function-name "$FUNCTION_NAME"
+
+      - name: Invoke the private Lambda home page
+        run: |
+          result=$(mktemp)
+          trap 'rm -f "$result"' EXIT
+          aws lambda invoke --function-name "$FUNCTION_NAME" \
+            --cli-binary-format raw-in-base64-out \
+            --payload '{"version":"2.0","rawPath":"/","rawQueryString":"","headers":{"host":"ragchatbot.test"},"requestContext":{"http":{"method":"GET","path":"/","sourceIp":"127.0.0.1"}},"isBase64Encoded":false}' \
+            --query '{StatusCode:StatusCode,FunctionError:FunctionError}' --output json \
+            "$result" | jq -e '.StatusCode == 200 and .FunctionError == null'
+          jq -e '.statusCode == 200 and (.headers["content-type"] | startswith("text/html")) and (.body | contains("Ask your documents"))' "$result"
+          echo "Private Lambda smoke test passed." >> "$GITHUB_STEP_SUMMARY"
