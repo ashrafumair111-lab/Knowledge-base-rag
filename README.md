@@ -199,8 +199,9 @@ locally and 4 MiB on Lambda; Lambda's signed S3 uploads accept up to 16 MiB and
 are bound to the selected file size and the session that requested the upload.
 
 Keep the Lambda URL private until a public deployment has been verified.
-Setting `PUBLIC_APP_ORIGIN` to the exact HTTPS origin enables invite-only HTTP
-Basic sign-in. It requires all of the following Lambda settings:
+Setting `PUBLIC_APP_ORIGIN` to the exact HTTPS origin enables an invite-only
+browser sign-in form with a secure, expiring session cookie. It requires all
+of the following Lambda settings:
 
 | Setting | Purpose |
 |---|---|
