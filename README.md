@@ -202,8 +202,10 @@ Keep the Lambda URL private until a public deployment has been verified.
 Setting `PUBLIC_APP_ORIGIN` to the exact HTTPS origin enables browser sign-in
 on Lambda only. Local mode still identifies each browser by its signed session
 cookie and does not prompt for credentials, even if the AWS variables are set.
-On Lambda, visitors can create their own username/password account when the
-users table is configured. All accounts have the same permissions.
+On Lambda, visitors can sign up with their name, email address and an app
+password when the users table is configured. Existing username-based
+accounts can still sign in. Signing in with an email address is not Google
+OAuth. All accounts have the same permissions.
 
 | Setting | Purpose |
 |---|---|

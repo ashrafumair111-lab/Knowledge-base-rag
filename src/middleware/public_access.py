@@ -6,7 +6,6 @@ import hashlib
 import hmac
 import re
 import time
-from html import escape
 from urllib.parse import parse_qs
 
 from starlette.concurrency import run_in_threadpool
@@ -15,6 +14,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 from src import config
 from src.db import accounts
 from src.db.rate_limits import RateLimitUnavailable, consume
+from src.templating import templates
 
 IP_PER_MINUTE = 120
 LOGIN_PER_MINUTE = 6
@@ -28,6 +28,24 @@ LOGIN_COOKIE = "__Host-kb_login"
 LOGIN_LIFETIME = 8 * 60 * 60
 CHAT_PATHS = {"/api", "/api/stream"}
 UPLOAD_PATHS = {"/upload", "/presign", "/upload-s3"}
+ACCOUNT_ID = re.compile(r"(?:[a-z0-9_-]{1,32}|e:[0-9a-f]{64})")
+
+
+def normalize_email(value: str) -> str | None:
+    email = value.strip().lower()
+    local, _, domain = email.partition("@")
+    if (
+        len(email) > 254 or not 1 <= len(local) <= 64 or not re.fullmatch(r"[a-z0-9_+.%'-]+", local)
+        or local.startswith(".") or local.endswith(".") or ".." in local
+        or not re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}", domain)
+    ):
+        return None
+    return email
+
+
+def email_account(email: str) -> str:
+    # Separate namespace so an email signup cannot take over a legacy username.
+    return "e:" + hashlib.sha256(email.encode()).hexdigest()
 
 
 def verify_password(name: str, password: str) -> str | None:
@@ -60,12 +78,12 @@ def browser_signature(name: str, expires: str) -> str:
 
 
 async def browser_account(cookie: str) -> str | None:
-    if len(cookie) > 120:
+    if len(cookie) > 160:
         return None
     name, _, rest = cookie.partition(".")
     expires, _, signature = rest.partition(".")
     if (
-        re.fullmatch(r"[a-z0-9_-]{1,32}", name) and re.fullmatch(r"[0-9]{10,11}", expires)
+        ACCOUNT_ID.fullmatch(name) and re.fullmatch(r"[0-9]{10,11}", expires)
         and int(expires) > time.time() and re.fullmatch(r"[0-9a-f]{64}", signature)
         and hmac.compare_digest(signature, browser_signature(name, expires))
     ):
@@ -77,28 +95,11 @@ async def browser_account(cookie: str) -> str | None:
 
 
 def login_page(invalid=False, *, signup=False, status=None, message=""):
-    heading = "Create a Knowledge Base account" if signup else "Sign in to Knowledge Base"
-    path = "/signup" if signup else "/login"
-    button = "Create account" if signup else "Sign in"
-    autocomplete = "new-password" if signup else "current-password"
-    if invalid:
-        message = "Incorrect username or password."
-    alert = f'<p role="alert">{escape(message)}</p>' if message else ""
-    link = ""
-    if config.PUBLIC_USERS_TABLE:
-        link = '<p><a href="/">Already have an account? Sign in</a></p>' if signup else (
-            '<p><a href="/signup">Create an account</a></p>'
-        )
-    hint = "<p>Use 3–32 letters, numbers, underscores or hyphens for your username, and at least 12 characters for your password.</p>" if signup else ""
     return HTMLResponse(
-        f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>{heading}</title></head><body><main>
-        <h1>{heading}</h1>{hint}{alert}
-        <form method="post" action="{path}">
-        <label>Username <input name="username" autocomplete="username" maxlength="32" required></label>
-        <label>Password <input name="password" type="password" autocomplete="{autocomplete}" maxlength="128" required></label>
-        <button type="submit">{button}</button></form>{link}</main></body></html>""",
+        templates.get_template("auth.html").render(
+            signup=signup, signup_enabled=bool(config.PUBLIC_USERS_TABLE),
+            message="Incorrect email, username or password." if invalid else message,
+        ),
         status_code=status if status is not None else (200 if signup else 401),
         headers={"Cache-Control": "no-store"},
     )
@@ -107,7 +108,7 @@ def login_page(invalid=False, *, signup=False, status=None, message=""):
 def authenticate(name, password):
     if name in config.PUBLIC_ACCOUNT_HASHES:
         return verify_password(name, password) is not None
-    if not config.PUBLIC_USERS_TABLE or not re.fullmatch(r"[a-z0-9_-]{3,32}", name):
+    if not config.PUBLIC_USERS_TABLE or not ACCOUNT_ID.fullmatch(name):
         return False
     if not accounts.valid_password(password):
         return False
@@ -119,27 +120,36 @@ async def sign_in(request, *, signup=False):
         return error(415, "Expected a sign-in form")
     body = bytearray()
     async for chunk in request.stream():
-        if len(body) + len(chunk) > 1024:
+        if len(body) + len(chunk) > 2048:
             return error(413, "Sign-in form is too large")
         body.extend(chunk)
     try:
-        form = parse_qs(body.decode("ascii"), errors="strict", max_num_fields=2, strict_parsing=True)
-        (name,), (password,) = form["username"], form["password"]
-        name = name.strip().lower()
+        form = parse_qs(body.decode("ascii"), errors="strict", max_num_fields=3, strict_parsing=True)
+        (password,) = form["password"]
+        if signup:
+            (display_name,), (email_input,) = form["name"], form["email"]
+            display_name, email = display_name.strip(), normalize_email(email_input)
+        else:
+            (login,) = form["username"]
+            login = login.strip().lower()
+            if "@" in login:
+                email = normalize_email(login)
+                name = email_account(email) if email else ""
+            else:
+                # Internal account identifiers cannot be entered as usernames.
+                name = login if re.fullmatch(r"[a-z0-9_-]{1,32}", login) else ""
     except (KeyError, ValueError):
         if signup:
-            return login_page(signup=True, status=400, message="Check your username and password.")
+            return login_page(signup=True, status=400, message="Check your name, email and password.")
         return login_page(invalid=True)
     try:
         if signup:
-            if not re.fullmatch(r"[a-z0-9_-]{3,32}", name) or not accounts.valid_password(password):
-                return login_page(signup=True, status=400, message="Check your username and password.")
-            # The old account owns existing documents. Never let a signup take its identity.
-            if name == "owner" or name in config.PUBLIC_ACCOUNT_HASHES:
-                return login_page(signup=True, status=409, message="That username is unavailable.")
+            if not email or not 1 <= len(display_name) <= 80 or not display_name.isprintable() or not accounts.valid_password(password):
+                return login_page(signup=True, status=400, message="Enter a valid name and email, and a password of at least 12 characters.")
+            name = email_account(email)
             password_hash = await run_in_threadpool(accounts.hash_password, password)
-            if not await run_in_threadpool(accounts.create, name, password_hash):
-                return login_page(signup=True, status=409, message="That username is unavailable.")
+            if not await run_in_threadpool(accounts.create, name, password_hash, display_name=display_name, email=email):
+                return login_page(signup=True, status=409, message="An account with that email already exists.")
         elif not await run_in_threadpool(authenticate, name, password):
             return login_page(invalid=True)
     except accounts.AccountsUnavailable:
