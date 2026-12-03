@@ -70,6 +70,8 @@ PUBLIC_ACCOUNT_HASHES = {}
 PUBLIC_AUTH_KEY = ""
 PUBLIC_RATE_TABLE = ""
 PUBLIC_USERS_TABLE = ""
+GOOGLE_CLIENT_ID = ""
+GOOGLE_CLIENT_SECRET = ""
 if PUBLIC_APP_ORIGIN:
     origin = urlsplit(PUBLIC_APP_ORIGIN)
     if origin.scheme != "https" or not origin.hostname or origin.username or origin.path or origin.query or origin.fragment:
@@ -78,6 +80,14 @@ if PUBLIC_APP_ORIGIN:
     PUBLIC_RATE_TABLE = os.environ["PUBLIC_RATE_TABLE"]
     PUBLIC_USERS_TABLE = os.environ.get("PUBLIC_USERS_TABLE", "")
     PUBLIC_ACCOUNT_HASHES = json.loads(os.environ.get("PUBLIC_ACCOUNT_HASHES", "{}"))
+    # Optional "Continue with Google": the OAuth client from Google Cloud Console.
+    GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "")
+    GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "")
+    if (
+        bool(GOOGLE_CLIENT_ID) != bool(GOOGLE_CLIENT_SECRET)
+        or (GOOGLE_CLIENT_ID and not PUBLIC_USERS_TABLE)
+    ):
+        raise ValueError("Google sign-in needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and PUBLIC_USERS_TABLE")
     if (
         not re.fullmatch(r"[0-9a-f]{64}", PUBLIC_AUTH_KEY)
         or not PUBLIC_RATE_TABLE

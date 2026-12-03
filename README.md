@@ -207,14 +207,16 @@ on Lambda only. Local mode still identifies each browser by its signed session
 cookie and does not prompt for credentials, even if the AWS variables are set.
 On Lambda, visitors can sign up with their name, email address and an app
 password when the users table is configured. Existing username-based
-accounts can still sign in. Signing in with an email address is not Google
-OAuth. All accounts have the same permissions.
+accounts can still sign in. Email/password sign-in is separate from the
+optional **Continue with Google** button, which uses Google OAuth so the app
+never sees a Google password. All accounts have the same permissions.
 
 | Setting | Purpose |
 |---|---|
 | `PUBLIC_RATE_TABLE` | DynamoDB table with a string partition key `key`, TTL on `expires_at`, and `dynamodb:UpdateItem` permission scoped to this table. |
 | `PUBLIC_AUTH_KEY` | A separate 32-byte secret encoded as lowercase hex. |
 | `PUBLIC_USERS_TABLE` | DynamoDB users table with string partition key `username` and scoped `dynamodb:GetItem` and `dynamodb:PutItem` permissions. Enables self-signup. Stores salted scrypt hashes only. |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | Optional. Shows **Continue with Google** when both are set (requires `PUBLIC_USERS_TABLE`). Create a *Web application* OAuth client in Google Cloud Console with the authorized redirect URI `<PUBLIC_APP_ORIGIN>/auth/google/callback`. Google accounts are keyed by Google's user ID and are separate from email/password accounts with the same address. |
 | `PUBLIC_ACCOUNT_HASHES` | Optional legacy invite credentials map. Keeping it during rollout preserves access to documents belonging to the existing account. |
 
 Public mode ignores client-selected session IDs and fails closed if its

@@ -8,6 +8,7 @@ import re
 import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi import HTTPException
@@ -274,6 +275,100 @@ def test_legacy_username_still_logs_in_with_email_signup_enabled(signup_app):
     assert response.status_code == 303
 
 
+@pytest.fixture
+def google_app(signup_app, monkeypatch):
+    from src.middleware import public_access
+
+    monkeypatch.setattr(config, "GOOGLE_CLIENT_ID", "client-123", raising=False)
+    monkeypatch.setattr(config, "GOOGLE_CLIENT_SECRET", "fake-client-secret", raising=False)
+    claims = {"iss": "https://accounts.google.com", "aud": "client-123", "exp": 4102444800,
+              "sub": "1098765", "email": "visitor@gmail.com", "name": "Test Visitor"}
+    exchange = MagicMock(return_value=claims)
+    monkeypatch.setattr(public_access, "exchange_google_code", exchange)
+    return (*signup_app, exchange, claims)
+
+
+def start_google(client):
+    start = client.get("/auth/google", follow_redirects=False)
+    return start, parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
+
+
+def test_google_button_is_hidden_until_configured(signup_app):
+    _, client, _, _ = signup_app
+    assert "/auth/google" not in client.get("/").text
+    assert client.get("/auth/google", follow_redirects=False).status_code == 404
+
+
+def test_google_sign_in_creates_its_own_account_and_signs_in(google_app):
+    m, client, users, _, exchange, claims = google_app
+    assert 'href="/auth/google"' in client.get("/").text and 'href="/auth/google"' in client.get("/signup").text
+    start, state = start_google(client)
+    location = start.headers["location"]
+    assert start.status_code == 303 and location.startswith("https://accounts.google.com/")
+    assert "code_challenge_method=S256" in location and "client-123" in location
+    callback = client.get(f"/auth/google/callback?state={state}&code=abc", follow_redirects=False)
+    assert callback.status_code == 200 and "__host-kb_login=" in callback.headers["set-cookie"].lower()
+    account = "g:" + hashlib.sha256(claims["sub"].encode()).hexdigest()
+    email_account = "e:" + hashlib.sha256(claims["email"].encode()).hexdigest()
+    assert users[account] == "google" and email_account not in users
+    assert exchange.call_args.args[0] == "abc"
+    assert client.get("/session/files").status_code == 200
+    assert m.qdrant.scroll.call_args.kwargs["scroll_filter"].must[0].match.value == (
+        "account-" + hashlib.sha256(account.encode()).hexdigest()
+    )
+
+
+def test_google_account_cannot_be_opened_with_a_password(google_app):
+    _, client, users, _, _, claims = google_app
+    _, state = start_google(client)
+    client.get(f"/auth/google/callback?state={state}&code=abc", follow_redirects=False)
+    client.cookies.clear()
+    response = client.post("/login", data={"username": claims["email"], "password": "a-long-fake-password"},
+                           headers={"Origin": "https://app.example.test"}, follow_redirects=False)
+    assert response.status_code == 401
+
+
+def test_google_callback_rejects_a_mismatched_state(google_app):
+    _, client, users, _, exchange, _ = google_app
+    start_google(client)
+    response = client.get("/auth/google/callback?state=forged&code=abc", follow_redirects=False)
+    assert response.status_code == 400 and "kb_login" not in response.headers.get("set-cookie", "")
+    exchange.assert_not_called()
+    assert not users
+
+
+@pytest.mark.parametrize("change", [{"aud": "another-client"}, {"iss": "https://evil.example"}, {"exp": 1}])
+def test_google_callback_rejects_untrusted_tokens(google_app, change):
+    _, client, users, _, exchange, claims = google_app
+    exchange.return_value = {**claims, **change}
+    _, state = start_google(client)
+    response = client.get(f"/auth/google/callback?state={state}&code=abc", follow_redirects=False)
+    assert response.status_code == 502 and "kb_login" not in response.headers.get("set-cookie", "")
+    assert not users
+
+
+def test_google_callback_reports_a_failed_exchange(google_app):
+    from src.middleware import public_access
+
+    _, client, users, _, exchange, _ = google_app
+    exchange.side_effect = public_access.GoogleSignInFailed
+    _, state = start_google(client)
+    response = client.get(f"/auth/google/callback?state={state}&code=abc", follow_redirects=False)
+    assert response.status_code == 502 and "Google sign-in failed" in response.text
+    assert not users
+
+
+@pytest.mark.parametrize("failure", [TimeoutError("timed out"), OSError("connection refused")])
+def test_google_code_exchange_times_out_and_fails_cleanly(monkeypatch, failure):
+    from src.middleware import public_access
+
+    opener = MagicMock(side_effect=failure)
+    monkeypatch.setattr(public_access.urllib.request, "urlopen", opener)
+    with pytest.raises(public_access.GoogleSignInFailed):
+        public_access.exchange_google_code("abc", "verifier")
+    assert opener.call_args.kwargs["timeout"] == public_access.GOOGLE_TIMEOUT_SECONDS
+
+
 def test_local_config_ignores_public_auth_settings(monkeypatch):
     monkeypatch.delenv("AWS_LAMBDA_FUNCTION_NAME", raising=False)
     monkeypatch.setenv("PUBLIC_APP_ORIGIN", "https://app.example.test")
@@ -282,6 +377,19 @@ def test_local_config_ignores_public_auth_settings(monkeypatch):
     local = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(local)
     assert not local.PUBLIC_APP_ORIGIN and not local.PUBLIC_USERS_TABLE
+
+
+@pytest.mark.parametrize("google", [{"GOOGLE_CLIENT_ID": "client-123"},
+                                    {"GOOGLE_CLIENT_ID": "client-123", "GOOGLE_CLIENT_SECRET": "s", "PUBLIC_USERS_TABLE": ""}])
+def test_lambda_config_rejects_incomplete_google_sign_in(monkeypatch, google):
+    settings = {"AWS_LAMBDA_FUNCTION_NAME": "test", "SESSION_SECRET": "x", "PUBLIC_APP_ORIGIN": "https://app.example.test",
+                "PUBLIC_AUTH_KEY": "a" * 64, "PUBLIC_RATE_TABLE": "rates", "PUBLIC_USERS_TABLE": "users",
+                "GOOGLE_CLIENT_SECRET": "", **google}
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    spec = importlib.util.spec_from_file_location("lambda_config_check", config.__file__)
+    with pytest.raises(ValueError, match="Google sign-in"):
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
 
 
 def test_dynamodb_signup_condition_prevents_overwrites(monkeypatch):
