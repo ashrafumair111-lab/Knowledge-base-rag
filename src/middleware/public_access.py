@@ -4,9 +4,12 @@ import base64
 import binascii
 import hashlib
 import hmac
+import json
 import re
+import secrets
 import time
-from urllib.parse import parse_qs
+import urllib.request
+from urllib.parse import parse_qs, urlencode
 
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
@@ -28,7 +31,20 @@ LOGIN_COOKIE = "__Host-kb_login"
 LOGIN_LIFETIME = 8 * 60 * 60
 CHAT_PATHS = {"/api", "/api/stream"}
 UPLOAD_PATHS = {"/upload", "/presign", "/upload-s3"}
-ACCOUNT_ID = re.compile(r"(?:[a-z0-9_-]{1,32}|e:[0-9a-f]{64})")
+ACCOUNT_ID = re.compile(r"(?:[a-z0-9_-]{1,32}|[eg]:[0-9a-f]{64})")
+GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
+GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
+GOOGLE_TIMEOUT_SECONDS = 10
+GOOGLE_PATHS = {"/auth/google", "/auth/google/callback"}
+# Google accounts have no password, so password sign-in can never open one.
+GOOGLE_RECORD = "google"
+OAUTH_COOKIE = "__Host-kb_oauth"
+OAUTH_LIFETIME = 10 * 60
+
+
+class GoogleSignInFailed(RuntimeError):
+    pass
 
 
 def normalize_email(value: str) -> str | None:
@@ -46,6 +62,12 @@ def normalize_email(value: str) -> str | None:
 def email_account(email: str) -> str:
     # Separate namespace so an email signup cannot take over a legacy username.
     return "e:" + hashlib.sha256(email.encode()).hexdigest()
+
+
+def google_account(subject: str) -> str:
+    # Keyed by Google's stable user ID, not the email: an unverified email signup
+    # for the same address must not share this account.
+    return "g:" + hashlib.sha256(subject.encode()).hexdigest()
 
 
 def verify_password(name: str, password: str) -> str | None:
@@ -98,6 +120,7 @@ def login_page(invalid=False, *, signup=False, status=None, message=""):
     return HTMLResponse(
         templates.get_template("auth.html").render(
             signup=signup, signup_enabled=bool(config.PUBLIC_USERS_TABLE),
+            google_enabled=bool(config.GOOGLE_CLIENT_ID),
             message="Incorrect email, username or password." if invalid else message,
         ),
         status_code=status if status is not None else (200 if signup else 401),
@@ -154,10 +177,95 @@ async def sign_in(request, *, signup=False):
             return login_page(invalid=True)
     except accounts.AccountsUnavailable:
         return error(503, "Account service is temporarily unavailable")
+    return set_login(RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"}), name)
+
+
+def set_login(response, name):
     expires = str(int(time.time()) + LOGIN_LIFETIME)
-    response = RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"})
     response.set_cookie(LOGIN_COOKIE, f"{name}.{expires}.{browser_signature(name, expires)}",
                         max_age=LOGIN_LIFETIME, secure=True, httponly=True, samesite="strict", path="/")
+    return response
+
+
+def google_redirect_uri():
+    return config.PUBLIC_APP_ORIGIN + "/auth/google/callback"
+
+
+def google_start():
+    state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
+    query = urlencode({
+        "client_id": config.GOOGLE_CLIENT_ID, "redirect_uri": google_redirect_uri(), "response_type": "code",
+        "scope": "openid email profile", "state": state, "code_challenge": challenge,
+        "code_challenge_method": "S256", "prompt": "select_account",
+    })
+    response = RedirectResponse(f"{GOOGLE_AUTH_URL}?{query}", status_code=303, headers={"Cache-Control": "no-store"})
+    # Lax, because Google sends the browser back with a cross-site navigation.
+    response.set_cookie(OAUTH_COOKIE, f"{state}.{verifier}", max_age=OAUTH_LIFETIME,
+                        secure=True, httponly=True, samesite="lax", path="/")
+    return response
+
+
+def exchange_google_code(code: str, verifier: str) -> dict:
+    data = urlencode({
+        "code": code, "code_verifier": verifier, "client_id": config.GOOGLE_CLIENT_ID,
+        "client_secret": config.GOOGLE_CLIENT_SECRET, "redirect_uri": google_redirect_uri(),
+        "grant_type": "authorization_code",
+    }).encode()
+    request = urllib.request.Request(GOOGLE_TOKEN_URL, data=data,
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+    # No retry: an authorization code is single-use.
+    try:
+        with urllib.request.urlopen(request, timeout=GOOGLE_TIMEOUT_SECONDS) as response:
+            payload = json.load(response)["id_token"].split(".")[1]
+        # Received straight from Google's token endpoint over TLS, so the signature
+        # check can be skipped (OpenID Connect Core 3.1.3.7); the claims are still checked.
+        return json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+    except (OSError, ValueError, KeyError, IndexError, AttributeError) as exc:
+        raise GoogleSignInFailed from exc
+
+
+def google_subject(claims: dict) -> str | None:
+    subject = claims.get("sub")
+    if (
+        claims.get("iss") in GOOGLE_ISSUERS and claims.get("aud") == config.GOOGLE_CLIENT_ID
+        and isinstance(claims.get("exp"), int) and claims["exp"] > time.time()
+        and isinstance(subject, str) and 1 <= len(subject) <= 255
+    ):
+        return subject
+    return None
+
+
+async def google_callback(request):
+    state, _, verifier = request.cookies.get(OAUTH_COOKIE, "").partition(".")
+    returned, code = request.query_params.get("state", ""), request.query_params.get("code", "")
+    if not (state and verifier and code and hmac.compare_digest(returned.encode(), state.encode())):
+        response = login_page(status=400, message="Google sign-in did not finish. Please try again.")
+    else:
+        try:
+            claims = await run_in_threadpool(exchange_google_code, code, verifier)
+        except GoogleSignInFailed:
+            claims = None
+        subject = google_subject(claims) if isinstance(claims, dict) else None
+        if subject is None:
+            response = login_page(status=502, message="Google sign-in failed. Please try again.")
+        else:
+            name = google_account(subject)
+            email, display_name = claims.get("email"), claims.get("name")
+            try:
+                await run_in_threadpool(
+                    accounts.create, name, GOOGLE_RECORD,
+                    display_name=display_name if isinstance(display_name, str) else None,
+                    email=email if isinstance(email, str) else None,
+                )
+            except accounts.AccountsUnavailable:
+                return error(503, "Account service is temporarily unavailable")
+            # A same-site page hop, so the SameSite=Strict login cookie is sent with "/".
+            response = set_login(HTMLResponse(
+                '<!doctype html><meta http-equiv="refresh" content="0;url=/"><a href="/">Continue</a>',
+                headers={"Cache-Control": "no-store"},
+            ), name)
+    response.delete_cookie(OAUTH_COOKIE, path="/", secure=True, httponly=True, samesite="lax")
     return response
 
 
@@ -205,6 +313,14 @@ async def public_access(request, call_next):
         else:
             rejection = await check_limit("login", ip, LOGIN_PER_MINUTE)
         return rejection if rejection is not None else await sign_in(request, signup=path == "/signup")
+
+    if request.method == "GET" and path in GOOGLE_PATHS:
+        if not config.GOOGLE_CLIENT_ID:
+            return error(404, "Not found")
+        if path == "/auth/google":
+            return google_start()
+        rejection = await check_limit("login", ip, LOGIN_PER_MINUTE)
+        return rejection if rejection is not None else await google_callback(request)
 
     try:
         account = await browser_account(request.cookies.get(LOGIN_COOKIE, "")) or basic_account(
