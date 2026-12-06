@@ -293,6 +293,19 @@ def start_google(client):
     return start, parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
 
 
+@pytest.mark.parametrize("path, heading", [("/privacy", "Privacy Policy"), ("/terms", "Terms of Service")])
+def test_legal_pages_open_without_signing_in(signup_app, path, heading):
+    _, client, _, _ = signup_app
+    assert f'href="{path}"' in client.get("/").text and f'href="{path}"' in client.get("/signup").text
+    response = client.get(path)
+    assert response.status_code == 200 and f"<h1>{heading}</h1>" in response.text
+
+
+def test_legal_pages_open_locally(app_env):
+    _, client = app_env
+    assert client.get("/privacy").status_code == 200 and client.get("/terms").status_code == 200
+
+
 def test_google_button_is_hidden_until_configured(signup_app):
     _, client, _, _ = signup_app
     assert "/auth/google" not in client.get("/").text

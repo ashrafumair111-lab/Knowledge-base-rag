@@ -30,6 +30,8 @@
     button { min-height: 46px; border: 0; border-radius: 10px; background: var(--green); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
     button:hover { background: #10483e; }
     .switch { margin-top: 19px; font-size: .9rem; }
+    .legal { margin: 14px 0 0; color: var(--muted); font-size: .8rem; }
+    .legal a { font-weight: 500; }
     .or { display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--muted); font-size: .85rem; }
     .or::before, .or::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
     .google { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 46px; border: 1px solid var(--line);
@@ -73,6 +75,7 @@
       {% if signup_enabled %}
       <p class="switch">{% if signup %}Already have an account? <a href="/">Sign in</a>{% else %}New here? <a href="/signup">Create an account</a>{% endif %}</p>
       {% endif %}
+      <p class="legal">{% if signup %}By creating an account you agree to the {% endif %}<a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a></p>
     </section>
   </main>
 </body>
