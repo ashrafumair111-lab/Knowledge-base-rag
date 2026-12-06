@@ -210,6 +210,8 @@ password when the users table is configured. Existing username-based
 accounts can still sign in. Email/password sign-in is separate from the
 optional **Continue with Google** button, which uses Google OAuth so the app
 never sees a Google password. All accounts have the same permissions.
+`/privacy` and `/terms` open without signing in, so they can be used as the
+Google consent screen's privacy policy and terms of service links.
 
 | Setting | Purpose |
 |---|---|

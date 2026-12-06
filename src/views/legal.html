@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ "Privacy Policy" if page == "privacy" else "Terms of Service" }} · Knowledge Base</title>
+  <style>
+    :root { color-scheme: light; --ink: #152823; --muted: #52645e; --line: #d8e2dd; --green: #145c4e; }
+    body { margin: 0; padding: 24px; color: var(--ink); font: 16px/1.6 system-ui, sans-serif;
+      background: radial-gradient(ellipse at 0 0, #cfede4, transparent 54%), #eef3f0; }
+    main { width: min(760px, 100%); margin: 0 auto; background: #fff; border: 1px solid var(--line);
+      border-radius: 24px; padding: clamp(24px, 5vw, 48px); box-sizing: border-box; box-shadow: 0 24px 75px #19382b1a; }
+    h1 { margin: 0 0 4px; letter-spacing: -.035em; line-height: 1.2; font-size: clamp(1.65rem, 4vw, 2rem); }
+    h2 { margin: 26px 0 6px; font-size: 1.05rem; }
+    p, li { color: #2c3f39; }
+    ul { padding-left: 20px; }
+    .updated, nav { color: var(--muted); font-size: .9rem; }
+    nav { margin-bottom: 18px; }
+    a { color: var(--green); font-weight: 650; text-underline-offset: 3px; }
+    @media (max-width: 680px) { body { padding: 16px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <nav><a href="/">Back to sign in</a> · {% if page == "privacy" %}<a href="/terms">Terms of Service</a>{% else %}<a href="/privacy">Privacy Policy</a>{% endif %}</nav>
+    {% if page == "privacy" %}
+    <h1>Privacy Policy</h1>
+    <p class="updated">Last updated 6 December 2026</p>
+    <p>Knowledge Base answers questions about documents you upload. This page explains what it keeps and why.</p>
+    <h2>What we collect</h2>
+    <ul>
+      <li><strong>Account details:</strong> your name and email address, and a salted hash of your password (never the password itself). If you continue with Google, we receive your name, email address and Google account ID from Google. We never see your Google password.</li>
+      <li><strong>Your documents:</strong> files you upload, and the text pieces and search data made from them so the app can answer your questions.</li>
+      <li><strong>Your questions:</strong> questions you ask, which are processed to produce answers. Chat history is stored in your own browser, not on our servers.</li>
+      <li><strong>Technical data:</strong> a sign-in cookie that expires after 8 hours, and your IP address in short-lived rate-limit records that expire within about an hour. Server logs record events such as errors and timings, not your document contents.</li>
+    </ul>
+    <h2>How it is used</h2>
+    <p>Only to run the service: signing you in, keeping your documents separate from other users', answering your questions and preventing abuse. We do not sell your data or use it for advertising.</p>
+    <h2>Services that process your data</h2>
+    <p>Amazon Web Services (hosting, file storage and accounts), Qdrant Cloud (document search data), Cohere (text analysis for search), Groq (writing answers) and, if you choose it, Google (sign-in). They process data only to provide their part of the service.</p>
+    <h2>Who can see your documents</h2>
+    <p>Only your account. Other users cannot see your files, questions or answers.</p>
+    <h2>Keeping and deleting data</h2>
+    <p>Your account and documents are kept until you ask for them to be deleted. You can clear chat history by clearing this site's data in your browser. To delete your account and documents, contact the operator of this service.</p>
+    {% else %}
+    <h1>Terms of Service</h1>
+    <p class="updated">Last updated 6 December 2026</p>
+    <p>By creating an account or using Knowledge Base, you agree to these terms.</p>
+    <h2>The service</h2>
+    <p>Knowledge Base lets you upload documents and ask questions about them. It is provided free of charge, as is, and may change, pause or stop at any time.</p>
+    <h2>Your account</h2>
+    <p>Keep your password private and use a password that you do not use anywhere else. You are responsible for activity on your account.</p>
+    <h2>Your content</h2>
+    <p>You keep ownership of what you upload. Upload only documents you have the right to use, and do not upload anything illegal, harmful or containing other people's personal data without permission. You allow the service to store and process your documents only to answer your questions.</p>
+    <h2>Acceptable use</h2>
+    <p>Do not try to access other users' data, overload or attack the service, get around usage limits, or use the service to break the law.</p>
+    <h2>Answers</h2>
+    <p>Answers are generated automatically from your documents and can be incomplete or wrong. Check important information against the source before relying on it.</p>
+    <h2>Ending use</h2>
+    <p>You can stop using the service at any time. Accounts that break these terms may be suspended or removed.</p>
+    <h2>Liability</h2>
+    <p>To the extent the law allows, the service is provided without warranties, and its operator is not liable for loss arising from its use.</p>
+    <p>See the <a href="/privacy">Privacy Policy</a> for how your data is handled.</p>
+    {% endif %}
+  </main>
+</body>
+</html>

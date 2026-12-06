@@ -37,6 +37,7 @@ GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
 GOOGLE_ISSUERS = {"accounts.google.com", "https://accounts.google.com"}
 GOOGLE_TIMEOUT_SECONDS = 10
 GOOGLE_PATHS = {"/auth/google", "/auth/google/callback"}
+LEGAL_PATHS = {"/privacy", "/terms"}
 # Google accounts have no password, so password sign-in can never open one.
 GOOGLE_RECORD = "google"
 OAUTH_COOKIE = "__Host-kb_oauth"
@@ -313,6 +314,10 @@ async def public_access(request, call_next):
         else:
             rejection = await check_limit("login", ip, LOGIN_PER_MINUTE)
         return rejection if rejection is not None else await sign_in(request, signup=path == "/signup")
+
+    # Google's consent screen links here, so these must open without signing in.
+    if request.method == "GET" and path in LEGAL_PATHS:
+        return await call_next(request)
 
     if request.method == "GET" and path in GOOGLE_PATHS:
         if not config.GOOGLE_CLIENT_ID:
