@@ -7,6 +7,8 @@ purana app.js na chalaye.
 from starlette.requests import Request
 
 
+# Response aane ke baad sirf /static paths par no-cache header lagao.
+# Browser har baar server se poochhta hai, isliye naye deploy ka app.js foran milta hai.
 async def no_cache_static(request: Request, call_next):
     """Static files browser cache me stale na rahein.
 

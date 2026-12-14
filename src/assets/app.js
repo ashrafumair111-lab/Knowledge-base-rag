@@ -34,11 +34,13 @@ const themeToggle = document.getElementById("theme-toggle");
 const THEME_KEY = "kb-theme";
 
 // abhi page par kaunsi theme lagi hai (dark ya light) - wahi batata hai
+// <html> ke data-theme se padhta hai; dark ke ilawa sab kuch 'light' maana jata hai
 function currentTheme() {
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
 
 // theme page par lagao aur toggle button ka aria-label/title us ke mutabiq badlo
+// aria-pressed se screen reader ko pata chalta hai ke dark mode on hai ya off
 function applyTheme(theme) {
   const dark = theme === "dark";
   document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -51,6 +53,7 @@ function applyTheme(theme) {
 applyTheme(currentTheme()); // head script ne paint se pehle theme laga di thi
 
 // toggle click: theme ulti karo, choice localStorage me yaad rakho (blocked ho to bhi chale)
+// saved theme agli baar page load par head script paint se pehle laga deti hai
 themeToggle.addEventListener("click", () => {
   const next = currentTheme() === "dark" ? "light" : "dark";
   try {
@@ -60,6 +63,7 @@ themeToggle.addEventListener("click", () => {
 });
 
 // Jab tak user khud choose na kare, OS ki setting follow karo.
+// localStorage me choice ho (ya storage blocked ho) to kuch nahi; warna OS wali theme lagao
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
   try {
     if (localStorage.getItem(THEME_KEY)) return; // user ki choice jeetati hai
@@ -87,12 +91,14 @@ const SVG = {
 // ---------- messages ----------
 
 // kya jawab backend ka "answer nahi mila" jumla hai? (aakhri dot/space aur case ignore)
+// jawab poora aane ke baad check hota hai; true ho to bubble ki jagah yellow callout dikhta hai
 function isNotFound(text) {
   return text.trim().replace(/[.\s]+$/, "").toLowerCase() === NOT_FOUND_TEXT.slice(0, -1).toLowerCase();
 }
 
 // Streaming ke dauran jawab "I don't know..." ka shuruaati hissa ho to card hold karte hain,
 // taaki callout ki jagah pehle ek jhalak card na dikhe.
+// true tab tak rehta hai jab tak ab tak aaya text us jumle ki shuruaat se milta ho
 function mightBeNotFound(text) {
   return NOT_FOUND_TEXT.toLowerCase().startsWith(text.trim().toLowerCase());
 }
@@ -104,6 +110,7 @@ const MD_TAGS = [
   "ul", "ol", "li", "h1", "h2", "h3", "h4", "table", "thead", "tbody", "tr", "th", "td",
 ];
 // sanitize ke baad har link ko naye tab me safely kholo (noopener noreferrer)
+// noopener se naya tab window.opener ke zariye hamare page ko chhed nahi sakta
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   if (node.tagName === "A") {
     node.setAttribute("target", "_blank");
@@ -112,6 +119,7 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
 });
 
 // Markdown ko HTML banao, DOMPurify se saaf karo, phir element me daalo
+// marked GFM + line breaks ke saath; sirf MD_TAGS aur href/title bachte hain, baaki hat jata hai
 function renderMarkdown(el, text) {
   el.innerHTML = DOMPurify.sanitize(marked.parse(text, { gfm: true, breaks: true }), {
     ALLOWED_TAGS: MD_TAGS,
@@ -120,6 +128,7 @@ function renderMarkdown(el, text) {
 }
 
 // chat me callout box dikhao ("nahi mila" ya error wala) aur us ki row return karo
+// kind "error" ho to laal style; text textContent se jata hai, isliye HTML nahi banta
 function addCallout(text, kind) {
   removeEmptyState();
   const row = document.createElement("div");
@@ -138,12 +147,14 @@ function addCallout(text, kind) {
 }
 
 // pehla message aate hi chat ki khali-state (welcome wala hissa) hata do
+// clear chat par ye hissa emptyStateTemplate se wapas aa jata hai
 function removeEmptyState() {
   const empty = chat.querySelector(".empty-state");
   if (empty) empty.remove();
 }
 
 // chat me message bubble banao: user ka text, bot ka Markdown, ya typing dots
+// cls "error" ho to callout banta hai; row return hoti hai taake baad me sources/update jod saken
 function addMessage(text, cls) {
   if (cls === "error") return addCallout(text, "error");
   removeEmptyState();
@@ -175,6 +186,7 @@ function addMessage(text, cls) {
 }
 
 // bot ke jawab ke neeche "From" chips dikhao - jawab kin files se aaya
+// row na ho ya sources khali hon to kuch nahi; chips .msg-col ke andar lagti hain
 function addSources(row, sources) {
   if (!row || !Array.isArray(sources) || !sources.length) return;
   const wrap = document.createElement("div");
@@ -183,6 +195,7 @@ function addSources(row, sources) {
   label.textContent = "From";
   wrap.appendChild(label);
   // har source file ke liye icon wala ek chip banao
+  // naam textContent se lagta hai, taake file ka naam HTML ban kar na chale
   sources.forEach((name) => {
     const chip = document.createElement("span");
     chip.className = "source-chip";
@@ -207,6 +220,7 @@ const STATUS_BADGE = {
 };
 
 // file extension se sidebar ka type label aur CSS class nikalo
+// pdf -> PDF, txt -> TXT, baaki sab (md/markdown) -> MD
 function fileKind(name) {
   const ext = name.split(".").pop().toLowerCase();
   if (ext === "pdf") return ["PDF", "pdf"];
@@ -215,14 +229,17 @@ function fileKind(name) {
 }
 
 // ginti ke saath sahi English lafz: 1 file, 2 files
+// sidebar, viewer aur upload status sab isi se text banate hain
 function plural(n, word) {
   return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 // sidebar ki file list dobara banao, counts/subtitle update karo; latest file highlight hoti hai
+// purani rows hata kar sessionFiles Map se nayi banti hain; latest = abhi upload hui file
 function renderFiles(latest) {
   fileList.querySelectorAll(".file-row").forEach((el) => el.remove());
   // har file ke liye ek clickable row banao: type, naam, passages aur badge
+  // row click par openViewer khulta hai; refresh ke baad wapas aayi files par badge nahi hota
   sessionFiles.forEach((info, name) => {
     const [label, kind] = fileKind(name);
     const badgeInfo = STATUS_BADGE[info.status]; // restored files (after refresh) have no badge
@@ -275,6 +292,8 @@ function renderFiles(latest) {
 let viewerRequest = 0; // purana jawab naye click ko overwrite na kare
 
 // file ke passages server se la kar viewer dialog me dikhao
+// viewerRequest counter: jaldi jaldi clicks par sirf aakhri click ka jawab dikhta hai
+// server error ka message viewer ke andar hi dikhta hai
 async function openViewer(name) {
   const mine = ++viewerRequest;
   viewerTitle.textContent = name;
@@ -290,6 +309,7 @@ async function openViewer(name) {
     const list = document.createElement("ol");
     list.className = "passages";
     // har passage ko number ke saath ek list item banao
+    // text textContent se jata hai - file ka content kabhi HTML/script nahi banta
     data.passages.forEach((p) => {
       const item = document.createElement("li");
       const num = document.createElement("span");
@@ -308,6 +328,7 @@ async function openViewer(name) {
 
 document.getElementById("viewer-close").addEventListener("click", () => viewer.close());
 // dialog ke bahar (backdrop) click ho to viewer band karo
+// andar click par e.target koi andar ka element hota hai, isliye viewer khula rehta hai
 viewer.addEventListener("click", (e) => {
   if (e.target === viewer) viewer.close(); // backdrop click
 });
@@ -322,6 +343,7 @@ const transcript = []; // { role, text, sources? }
 let chatKey = null;
 
 // chat localStorage me save karo (sirf aakhri CHAT_KEEP messages); khali ho to key mita do
+// Clear button sirf messages hon tab dikhta hai; chatKey abhi na mili ho to save nahi hota
 function saveChat() {
   clearChatBtn.hidden = !transcript.length;
   if (!chatKey) return;
@@ -334,6 +356,7 @@ function saveChat() {
 }
 
 // localStorage se purani chat padho; sirf sahi shakal wale messages rakho
+// JSON kharab ho to khali list; galat role ya text wale messages chhod diye jate hain
 function loadChat() {
   try {
     const list = JSON.parse(localStorage.getItem(chatKey) || "[]");
@@ -346,6 +369,7 @@ function loadChat() {
 }
 
 // ek saved message chat me dikhao aur transcript/history me bhi daalo
+// role ke hisaab se user bubble, "nahi mila" callout, ya bot jawab + sources banta hai
 function showEntry(entry) {
   transcript.push(entry);
   if (entry.role === "user") {
@@ -361,6 +385,7 @@ function showEntry(entry) {
 }
 
 // "clear chat": screen, history aur saved copy sab saaf karo
+// welcome hissa template se wapas aata hai; files server par rehti hain, sirf chat mitti hai
 clearChatBtn.addEventListener("click", () => {
   transcript.length = 0;
   history.length = 0;
@@ -371,6 +396,7 @@ clearChatBtn.addEventListener("click", () => {
 
 // Refresh ke baad is session ki purani files wapas dikhao (server cookie se session pehchanta hai).
 // Fail ho to chupchap khali list - app phir bhi naye uploads ke saath chalti hai.
+// chat ki localStorage key bhi yahin server ke session hash se banti hai, phir chat load hoti hai
 async function restoreFiles() {
   try {
     const res = await fetch("/session/files");
@@ -390,6 +416,7 @@ async function restoreFiles() {
 // ---------- phone: files sheet ----------
 
 // phone par files sheet kholo/band karo aur focus sahi button par le jao
+// body par "side-open" class lagti hai; aria-expanded screen reader ko haalat batata hai
 function setSideOpen(open) {
   document.body.classList.toggle("side-open", open);
   filesToggle.setAttribute("aria-expanded", String(open));
@@ -397,6 +424,7 @@ function setSideOpen(open) {
 }
 
 // kya files sidebar abhi screen par dikh raha hai? (phone par chupa hota hai)
+// upload error chat me bhi dikhana hai ya nahi, ye isi se tay hota hai
 function sideVisible() {
   return getComputedStyle(side).display !== "none";
 }
@@ -404,6 +432,7 @@ function sideVisible() {
 filesToggle.addEventListener("click", () => setSideOpen(true));
 sideClose.addEventListener("click", () => setSideOpen(false));
 // Escape dabane par khuli files sheet band karo
+// sheet band ho to Escape ka koi asar nahi hota
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && document.body.classList.contains("side-open")) setSideOpen(false);
 });
@@ -411,12 +440,14 @@ document.addEventListener("keydown", (e) => {
 // ---------- upload ----------
 
 // upload status ka text aur style (busy/ok/warn/err) set karo
+// "show" class se status nazar aata hai; cls na ho to sirf saada text
 function setUploadStatus(text, cls) {
   uploadStatus.textContent = text;
   uploadStatus.className = `upload-status show ${cls || ""}`;
 }
 
 // file chunne ya hatane par label, Upload aur cross button update karo; purana status saaf
+// file null ho to Upload button band aur label wapas "Choose file…"
 function onFileSelected(file) {
   uploadBtn.disabled = !file;
   fileLabelText.textContent = file ? file.name : "Choose file…";
@@ -428,6 +459,8 @@ function onFileSelected(file) {
 const BIG_FILE_BYTES = 4 * 1024 * 1024; // 4 MB se bada -> S3 direct (sirf deployed app par)
 
 // badi file: presigned URL se seedha S3 par bhejo, phir server se ingest karwao
+// presign fail ho (local dev) to null - caller seedha /upload try karta hai
+// S3 PUT ya ingest fail ho to error throw hota hai
 async function ingestViaS3(file) {
   const pre = await fetch("/presign", {
     method: "POST",
@@ -452,6 +485,8 @@ async function ingestViaS3(file) {
 }
 
 // file upload karo (badi ho to pehle S3, warna /upload), phir status aur sidebar update karo
+// S3 raasta fail ho to seedha /upload; upload ke dauran Upload button band rehta hai
+// error status me dikhta hai, aur phone par sheet band ho to chat me bhi
 async function uploadFile(file) {
   uploadBtn.disabled = true;
   try {
@@ -498,6 +533,7 @@ async function uploadFile(file) {
 let uploadOnPick = false; // "+" button se chuni file turant upload hoti hai
 
 // file chuni gayi: label update karo; "+" button se aayi ho to turant upload karo
+// uploadOnPick har baar false ho jata hai, taake agli pick sirf label badle
 fileInput.addEventListener("change", () => {
   const file = fileInput.files[0];
   onFileSelected(file);
@@ -505,11 +541,13 @@ fileInput.addEventListener("change", () => {
   uploadOnPick = false;
 });
 // Upload button: chuni hui file upload karo
+// koi file chuni na ho to kuch nahi hota
 uploadBtn.addEventListener("click", () => {
   const file = fileInput.files[0];
   if (file) uploadFile(file);
 });
 // "+" button: file picker kholo; jo file chuni jaye woh khud upload hogi
+// value khali karne se wahi file dobara chunne par bhi "change" event aata hai
 attachBtn.addEventListener("click", () => {
   uploadOnPick = true;
   fileInput.value = "";
@@ -518,6 +556,7 @@ attachBtn.addEventListener("click", () => {
 
 // cross button: clear the selected file -> label shows "Choose file…" again
 // cross button: chuni hui file hata do
+// onFileSelected(null) se label reset aur Upload button band ho jata hai
 fileClear.addEventListener("click", () => {
   fileInput.value = "";
   onFileSelected(null);
@@ -525,6 +564,7 @@ fileClear.addEventListener("click", () => {
 
 // drag & drop
 // file upar laate waqt dropzone highlight karo (browser ka default kaam roko)
+// preventDefault ke bina browser drop par file khud khol deta hai aur drop event nahi aata
 ["dragenter", "dragover"].forEach((ev) =>
   dropzone.addEventListener(ev, (e) => {
     e.preventDefault();
@@ -532,10 +572,12 @@ fileClear.addEventListener("click", () => {
   })
 );
 // file bahar le jane par highlight hata do
+// "dragover" class hatne se dropzone wapas normal dikhta hai
 ["dragleave", "dragend"].forEach((ev) =>
   dropzone.addEventListener(ev, () => dropzone.classList.remove("dragover"))
 );
 // file drop hone par use file input me daalo aur turant upload karo
+// DataTransfer se file input ko bhi wahi file milti hai, taake label aur Upload button sahi rahein
 dropzone.addEventListener("drop", (e) => {
   e.preventDefault();
   dropzone.classList.remove("dragover");
@@ -550,8 +592,9 @@ dropzone.addEventListener("drop", (e) => {
 
 // ---------- chat ----------
 
-// POST /api/stream -> Server-Sent Events. EventSource sirf GET karta hai (headers/body nahi),
-// isliye fetch + reader. onToken(text) har tukde par; return { sources }.
+// POST /api/stream -> SSE. EventSource sirf GET karta hai, isliye fetch + reader se padho.
+// Khali line par block alag: token -> onToken(text), sources yaad, error -> throw; { sources } do.
+// Stream na mile (bura status/type) to noStream error - caller tab plain /api use karta hai.
 async function streamAnswer(payload, onToken) {
   const res = await fetch("/api/stream", payload);
   const type = res.headers.get("content-type") || "";
@@ -578,6 +621,7 @@ async function streamAnswer(payload, onToken) {
       let event = "message";
       let data = "";
       // SSE block ki har line se event ka naam aur data nikalo
+      // "event: " aur "data: " prefix kaat kar baaki value lete hain
       block.split("\n").forEach((line) => {
         if (line.startsWith("event: ")) event = line.slice(7);
         else if (line.startsWith("data: ")) data += line.slice(6);
@@ -592,6 +636,7 @@ async function streamAnswer(payload, onToken) {
 }
 
 // streaming na chale to purana /api: poora jawab ek saath JSON me aata hai
+// error status par server ka detail throw hota hai; warna { content, sources } wapas
 async function plainAnswer(payload) {
   const res = await fetch("/api", payload);
   const data = await res.json();
@@ -600,12 +645,14 @@ async function plainAnswer(payload) {
 }
 
 // textarea ki height text ke hisaab se badhao (max 160px)
+// pehle height "auto" karte hain taake text mitne par box chhota bhi ho sake
 function autosize() {
   chatInput.style.height = "auto";
   chatInput.style.height = Math.min(chatInput.scrollHeight, 160) + "px";
 }
 
 chatInput.addEventListener("input", autosize);
+// chat box ki keys: requestSubmit wahi submit handler chalata hai jo Send button chalata hai
 chatInput.addEventListener("keydown", (e) => {
   // Enter = send, Shift+Enter = new line (IME composition ko mat todo)
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
@@ -615,6 +662,7 @@ chatInput.addEventListener("keydown", (e) => {
 });
 
 // example questions: input bharo, bhejo nahi
+// event delegation: poori chat par ek listener; click .tip par na ho to kuch nahi
 chat.addEventListener("click", (e) => {
   const tip = e.target.closest(".tip");
   if (!tip) return;
@@ -624,6 +672,8 @@ chat.addEventListener("click", (e) => {
 });
 
 // sawal bhejo: stream se jawab dikhao, fail ho to plain /api; aakhir me chat save karo
+// history ke aakhri 12 messages saath jate hain; jawab aane tak Send button band rehta hai
+// "nahi mila" jawab callout banta hai, khali jawab error
 chatForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (sendBtn.disabled) return;
@@ -652,6 +702,7 @@ chatForm.addEventListener("submit", async (e) => {
   let card = null; // bot row, pehla visible token aane par banta hai
 
   // har naya token jodo aur bot card update karo; "nahi mila" lagne tak card mat banao
+  // pehla dikhne wala token typing dots hata kar card banata hai, phir har token par Markdown dobara
   const onToken = (piece) => {
     text += piece;
     if (!card && mightBeNotFound(text)) return;

@@ -9,18 +9,21 @@ router = APIRouter()
 
 
 # GET / - chat page dikhao.
+# Public mode me bina login yahan sign-in page aata hai (public_access middleware se).
 @router.get("/")
 def home(request: Request):
     return pages_controller.home(request)
 
 
 # GET /privacy - privacy policy page dikhao.
+# Ye bina login khulta hai, kyunke Google ki consent screen isse link karti hai.
 @router.get("/privacy")
 def privacy(request: Request):
     return pages_controller.legal(request, "privacy")
 
 
 # GET /terms - terms of service page dikhao.
+# Ye bhi bina login khulta hai (Google consent screen ka link).
 @router.get("/terms")
 def terms(request: Request):
     return pages_controller.legal(request, "terms")

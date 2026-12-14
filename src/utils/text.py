@@ -12,6 +12,8 @@ splitter = RecursiveCharacterTextSplitter(
 )
 
 
+# 'sid::source::text' ko uuid5 (fixed PDF_NAMESPACE) se hash karo - same chunk, same id.
+# Namespace kabhi na badlo, warna purane chunks ki ids mel nahi khayengi aur duplicate banenge.
 def chunk_id(sid: str, source: str, text: str) -> str:
     """Deterministic point id -> re-upload upsert ban jata hai.
 

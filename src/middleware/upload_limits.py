@@ -8,11 +8,13 @@ from src import config
 
 class UploadLimits:
     # Agla ASGI app save karo (middleware chain ke liye).
+    # Ye middleware khud jawab nahi banata, sirf body check karke request isi app ko deta hai.
     def __init__(self, app):
         self.app = app
 
     # Upload/chat POST requests ki body size check karo; limit se badi ho to 413 do.
-    # Baaki requests seedha aage chali jati hain.
+    # Pehle Content-Length dekho, phir body ke tukde gin kar padho (header jhoot bole tab bhi).
+    # Baaki requests seedha aage jati hain; padhi hui body replay() se app ko milti hai.
     async def __call__(self, scope, receive, send):
         path = scope.get("path")
         if (
@@ -54,6 +56,7 @@ class UploadLimits:
         chunks.clear()
 
         # Pehle se padhi hui body ek baar app ko do, uske baad asli receive() chalao.
+        # Body upar ek dafa padh li gayi thi, isliye app ko wahi bytes dobara dene padte hain.
         async def replay():
             nonlocal body
             if body is not None:

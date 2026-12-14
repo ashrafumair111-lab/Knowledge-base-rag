@@ -9,6 +9,8 @@ from src import config
 from src.db.s3 import s3
 
 
+# Registry batati hai kaunsi file (sha256) pehle ingest ho chuki, taake same upload skip ho.
+# Padh na saken (object/file na ho ya JSON kharab) to khali dict - sab files nayi maani jati hain.
 def registry_load() -> dict:
     """Registry padho (session::file -> sha256/chunks), Lambda par S3 se, locally file se."""
     if config.USE_S3:
@@ -25,6 +27,8 @@ def registry_load() -> dict:
     return {}
 
 
+# Poori registry JSON bana kar overwrite karo; Lambda par S3 taake sab containers ek hi dekhein.
+# Local dev me ye ingested.json file me likhi jati hai.
 def registry_save(registry: dict) -> None:
     """Registry persist karo - Lambda par S3, locally ingested.json."""
     data = json.dumps(registry, indent=2)

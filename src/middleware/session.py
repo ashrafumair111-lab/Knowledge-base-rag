@@ -9,6 +9,9 @@ from src import config
 from src.config import SESSION_COOKIE, SESSION_MAX_AGE
 
 
+# Har request par cookie ka sid verify karke request.state.sid me rakho.
+# Page '/' ya bina sahi cookie wale browser ko naya uuid sid aur signed HttpOnly cookie do.
+# Public (login wala) mode me ye kuch nahi karta - wahan account wala session chalta hai.
 async def session_cookie(request: Request, call_next):
     """Browser ko signed session cookie do/refresh karo; API clients (header ya bina cookie) ko nahi."""
     if config.PUBLIC_APP_ORIGIN:

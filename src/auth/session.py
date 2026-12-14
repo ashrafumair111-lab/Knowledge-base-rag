@@ -12,10 +12,14 @@ _SECRET = SESSION_SECRET.encode()
 
 
 # Session id ke saath HMAC signature jodo (sid.signature) - koi cookie me id badal na sake.
+# Secret SESSION_SECRET se aata hai; signature ke sirf pehle 32 hex chars rakhe jate hain.
+# verify_sid isi function se signature dobara bana kar cookie ko check karta hai.
 def sign_sid(sid: str) -> str:
     return f"{sid}.{hmac.new(_SECRET, sid.encode(), hashlib.sha256).hexdigest()[:32]}"
 
 
+# Cookie ko 'sid.signature' me todo aur signature dobara bana kar milao.
+# compare_digest timing se raaz nahi kholta; galat ya khali cookie par None (naya session).
 def verify_sid(value: str | None) -> str | None:
     """Cookie value se session id nikalo; signature galat ho to None (client id chun nahi sakta)."""
     sid, _, _ = (value or "").partition(".")
@@ -24,6 +28,8 @@ def verify_sid(value: str | None) -> str | None:
     return None
 
 
+# FastAPI dependency: har route isi se sid leta hai; logged-in account ka sid sabse pehle.
+# Phir X-Session-Id header, phir cookie wala sid; aakhir me 64 chars tak kaat kar wapas do.
 def session_id(
     request: Request,
     x_session_id: str | None = Header(default=None, alias="X-Session-Id"),
