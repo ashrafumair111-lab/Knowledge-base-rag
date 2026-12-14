@@ -14,6 +14,7 @@ class RateLimitUnavailable(RuntimeError):
     pass
 
 
+# DynamoDB client sirf ek baar banao (cache) - chhote timeouts aur 2 attempts ke saath.
 @lru_cache(maxsize=1)
 def dynamo_client():
     import boto3
@@ -24,6 +25,8 @@ def dynamo_client():
     ))
 
 
+# Is minute ki window me ek hit gino; limit poori ho to (False, kitne second ruko) do.
+# DynamoDB error par RateLimitUnavailable raise hota hai.
 def consume(bucket: str, identity: str, maximum: int) -> tuple[bool, int]:
     from botocore.exceptions import BotoCoreError, ClientError
 

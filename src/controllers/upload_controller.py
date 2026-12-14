@@ -24,6 +24,7 @@ def upload_endpoint(file: UploadFile, sid: str) -> dict:
     return ingest_service.ingest_bytes(filename, data, sid)
 
 
+# Session ka S3 folder prefix (sid ka hash) - har session ki files alag rahein.
 def upload_prefix(sid: str) -> str:
     return f"uploads/{hashlib.sha256(sid.encode()).hexdigest()}/"
 

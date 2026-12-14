@@ -91,6 +91,7 @@ def ingest_file(path: Path, file_hash: str, sid: str) -> dict:
 
     status = "overwritten" if key in registry else "ingested"
 
+    # Is file ke purane chunks delete karo, phir naye chunks batches me embed karke daalo.
     def write_chunks() -> None:
         # --- OVERWRITE: isi session ke is file ke purane chunks hatao ---
         # (legacy "./naam" source bhi saaf hota hai - purane fixed-PDF wale ingest ke liye)

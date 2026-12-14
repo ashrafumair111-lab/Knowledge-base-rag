@@ -7,9 +7,12 @@ from src import config
 
 
 class UploadLimits:
+    # Agla ASGI app save karo (middleware chain ke liye).
     def __init__(self, app):
         self.app = app
 
+    # Upload/chat POST requests ki body size check karo; limit se badi ho to 413 do.
+    # Baaki requests seedha aage chali jati hain.
     async def __call__(self, scope, receive, send):
         path = scope.get("path")
         if (
@@ -50,6 +53,7 @@ class UploadLimits:
         body = b"".join(chunks)
         chunks.clear()
 
+        # Pehle se padhi hui body ek baar app ko do, uske baad asli receive() chalao.
         async def replay():
             nonlocal body
             if body is not None:

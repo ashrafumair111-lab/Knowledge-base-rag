@@ -82,10 +82,12 @@ def quota_detail(exc: Exception) -> str:
     return f"The AI model's request quota is used up for now. Please try again{when}."
 
 
+# Ek SSE event ka text banao (event ka naam + JSON data).
 def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+# Context nikaal kar LLM se poora jawab lo; quota khatam ho to 429 do.
 def answer(body: AskRequest, sid: str) -> dict:
     """Non-streaming answer (POST /api)."""
     messages, sources = retrieve(body, sid)
@@ -99,6 +101,8 @@ def answer(body: AskRequest, sid: str) -> dict:
     return {"content": response.text, "sources": sources}
 
 
+# LLM ka jawab token-by-token SSE events me bhejo, aakhir me sources aur done.
+# Kuch bhi bheje bina error aaye to ek baar normal invoke() se try karo.
 def stream_events(messages: list[dict], sources: list[str]):
     """SSE events: token* -> sources -> done (errors travel as an 'error' event)."""
     sent = False

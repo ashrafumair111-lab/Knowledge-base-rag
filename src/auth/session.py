@@ -11,6 +11,7 @@ from src.config import SESSION_SECRET
 _SECRET = SESSION_SECRET.encode()
 
 
+# Session id ke saath HMAC signature jodo (sid.signature) - koi cookie me id badal na sake.
 def sign_sid(sid: str) -> str:
     return f"{sid}.{hmac.new(_SECRET, sid.encode(), hashlib.sha256).hexdigest()[:32]}"
 

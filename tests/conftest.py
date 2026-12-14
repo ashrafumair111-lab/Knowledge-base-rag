@@ -30,19 +30,23 @@ from src.app import app
 class FakeLLM:
     """Stands in for Groq: records the prompt and answers with plain text."""
 
+    # Har LLM call ke messages yahan save hote hain taa ke test prompt check kar sake.
     def __init__(self):
         self.calls = []
 
+    # Prompt save karo aur hamesha "fake answer" wapas do (asli Groq call nahi).
     def invoke(self, messages):
         self.calls.append(messages)
         return AIMessage(content="fake answer")
 
+    # Prompt save karo aur jawab do tukron ("fake ", "answer") me stream karo.
     def stream(self, messages):
         self.calls.append(messages)
         yield AIMessageChunk(content="fake ")
         yield AIMessageChunk(content="answer")
 
 
+# Fixture: app ke sab external services (Qdrant, Cohere, LLM) fake, data temp folder me.
 @pytest.fixture
 def app_env(monkeypatch, tmp_path):
     """App with every external service faked and data dirs in a temp folder."""
@@ -80,6 +84,7 @@ def app_env(monkeypatch, tmp_path):
     return handle, TestClient(app)
 
 
+# Fixture: asli app ko uvicorn par free port pe chalao taa ke browser tests use kar sakein.
 @pytest.fixture
 def live_url(app_env):
     """The real app served by uvicorn on a free port (same fakes as app_env) for browser tests."""

@@ -19,20 +19,25 @@ class AccountsUnavailable(RuntimeError):
     pass
 
 
+# Password ki lambai check karo (min chars aur max bytes ke andar ho).
 def valid_password(password: str) -> bool:
     return PASSWORD_MIN_CHARS <= len(password) and len(password.encode()) <= PASSWORD_MAX_BYTES
 
 
+# Password + salt se scrypt key banao (slow hash, taake brute force mushkil ho).
 def _derive(password: str, salt: bytes) -> bytes:
     return hashlib.scrypt(password.encode(), salt=salt, n=_SCRYPT_N, r=_SCRYPT_R,
                           p=_SCRYPT_P, maxmem=_MAX_MEMORY, dklen=32)
 
 
+# Naya random salt lekar password ka scrypt hash banao ("scrypt$salt$key" format).
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
     return f"scrypt${salt.hex()}${_derive(password, salt).hex()}"
 
 
+# Password stored hash se match karta hai ya nahi; account na ho tab bhi utna hi kaam
+# karo taake timing se pata na chale ke account hai ya nahi.
 def matches(record: str | None, password: str) -> bool:
     if not valid_password(password):
         return False
@@ -50,6 +55,7 @@ def matches(record: str | None, password: str) -> bool:
     return hmac.compare_digest(_derive(password, salt), expected)
 
 
+# DynamoDB se user ka password hash lao; user na ho to None.
 def get(username: str) -> str | None:
     from botocore.exceptions import BotoCoreError, ClientError
 
@@ -68,6 +74,7 @@ def get(username: str) -> str | None:
         raise AccountsUnavailable from None
 
 
+# DynamoDB me naya account banao; username pehle se ho to False.
 def create(username: str, record: str, *, display_name: str | None = None, email: str | None = None) -> bool:
     from botocore.exceptions import BotoCoreError, ClientError
 

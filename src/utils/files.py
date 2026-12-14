@@ -8,6 +8,7 @@ from fastapi import HTTPException
 from src.config import ALLOWED_EXTENSIONS
 
 
+# Bytes ka sha256 hash (hex) - same file dobara aaye to pehchaan sakein.
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 

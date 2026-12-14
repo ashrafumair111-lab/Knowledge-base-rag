@@ -21,6 +21,8 @@ def find_docs(question: str, sid: str) -> list:
     )
 
 
+# Cohere se chunks ko sawal ke hisaab se dobara score karo; top chunks ka context,
+# citation sources aur session ki files ki list wapas do.
 def rerank(question: str, dense_docs: list) -> tuple[str, list[str], str]:
     """Rerank results -> (context, citation sources, file note)."""
     # --- STEP 2: RERANKING - results ko query ke against dobara score karo ---

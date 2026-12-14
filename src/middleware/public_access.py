@@ -48,6 +48,7 @@ class GoogleSignInFailed(RuntimeError):
     pass
 
 
+# Email ko trim/lowercase karke format check karo; ghalat ho to None.
 def normalize_email(value: str) -> str | None:
     email = value.strip().lower()
     local, _, domain = email.partition("@")
@@ -60,17 +61,20 @@ def normalize_email(value: str) -> str | None:
     return email
 
 
+# Email se account id banao ("e:" + hash).
 def email_account(email: str) -> str:
     # Separate namespace so an email signup cannot take over a legacy username.
     return "e:" + hashlib.sha256(email.encode()).hexdigest()
 
 
+# Google user id (sub) se account id banao ("g:" + hash).
 def google_account(subject: str) -> str:
     # Keyed by Google's stable user ID, not the email: an unverified email signup
     # for the same address must not share this account.
     return "g:" + hashlib.sha256(subject.encode()).hexdigest()
 
 
+# Invite wale account ka naam/password HMAC hash se check karo; sahi ho to naam do.
 def verify_password(name: str, password: str) -> str | None:
     if not re.fullmatch(r"[a-z0-9_-]{1,32}", name) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", password):
         return None
@@ -79,6 +83,7 @@ def verify_password(name: str, password: str) -> str | None:
     return name if hmac.compare_digest(supplied, expected) and name in config.PUBLIC_ACCOUNT_HASHES else None
 
 
+# HTTP Basic auth header se naam/password nikaal kar verify karo.
 def basic_account(header: str) -> str | None:
     scheme, _, value = header.partition(" ")
     if scheme.lower() != "basic" or not 1 <= len(value) <= 128:
@@ -91,6 +96,7 @@ def basic_account(header: str) -> str | None:
     return verify_password(name, password)
 
 
+# Login cookie ke liye HMAC signature banao (naam + expiry se).
 def browser_signature(name: str, expires: str) -> str:
     if name in config.PUBLIC_ACCOUNT_HASHES:
         # Keep existing invite credentials and their sessions compatible.
@@ -100,6 +106,8 @@ def browser_signature(name: str, expires: str) -> str:
     return hmac.digest(config.PUBLIC_AUTH_KEY.encode(), message.encode(), "sha256").hex()
 
 
+# Login cookie check karo (format, expiry, signature); valid ho aur account
+# maujood ho to account naam do, warna None.
 async def browser_account(cookie: str) -> str | None:
     if len(cookie) > 160:
         return None
@@ -117,6 +125,7 @@ async def browser_account(cookie: str) -> str | None:
     return None
 
 
+# Sign-in ya signup HTML page banao (zaroorat ho to error message ke saath).
 def login_page(invalid=False, *, signup=False, status=None, message=""):
     return HTMLResponse(
         templates.get_template("auth.html").render(
@@ -129,6 +138,7 @@ def login_page(invalid=False, *, signup=False, status=None, message=""):
     )
 
 
+# Naam/password check karo - invite accounts HMAC se, baaki DynamoDB hash se.
 def authenticate(name, password):
     if name in config.PUBLIC_ACCOUNT_HASHES:
         return verify_password(name, password) is not None
@@ -139,6 +149,7 @@ def authenticate(name, password):
     return accounts.matches(accounts.get(name), password)
 
 
+# Login/signup form padho (size limited), account check ya create karo, phir login cookie do.
 async def sign_in(request, *, signup=False):
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
         return error(415, "Expected a sign-in form")
@@ -181,6 +192,7 @@ async def sign_in(request, *, signup=False):
     return set_login(RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"}), name)
 
 
+# Response par signed login cookie lagao (LOGIN_LIFETIME tak valid).
 def set_login(response, name):
     expires = str(int(time.time()) + LOGIN_LIFETIME)
     response.set_cookie(LOGIN_COOKIE, f"{name}.{expires}.{browser_signature(name, expires)}",
@@ -188,10 +200,12 @@ def set_login(response, name):
     return response
 
 
+# Google sign-in ke baad wapas aane wala callback URL.
 def google_redirect_uri():
     return config.PUBLIC_APP_ORIGIN + "/auth/google/callback"
 
 
+# Google sign-in shuru karo: state + PKCE verifier cookie me rakho, phir Google par bhejo.
 def google_start():
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -207,6 +221,7 @@ def google_start():
     return response
 
 
+# Google ko code de kar id_token lo aur uske claims (user info) nikaalo.
 def exchange_google_code(code: str, verifier: str) -> dict:
     data = urlencode({
         "code": code, "code_verifier": verifier, "client_id": config.GOOGLE_CLIENT_ID,
@@ -226,6 +241,7 @@ def exchange_google_code(code: str, verifier: str) -> dict:
         raise GoogleSignInFailed from exc
 
 
+# Google claims (issuer, audience, expiry) check karo; sahi ho to user id (sub) do.
 def google_subject(claims: dict) -> str | None:
     subject = claims.get("sub")
     if (
@@ -237,6 +253,7 @@ def google_subject(claims: dict) -> str | None:
     return None
 
 
+# Google se wapas aane par state check karo, account banao aur login cookie do.
 async def google_callback(request):
     state, _, verifier = request.cookies.get(OAUTH_COOKIE, "").partition(".")
     returned, code = request.query_params.get("state", ""), request.query_params.get("code", "")
@@ -270,12 +287,14 @@ async def google_callback(request):
     return response
 
 
+# no-store header ke saath JSON error response banao.
 def error(status, detail, headers=None):
     return JSONResponse(
         {"detail": detail}, status_code=status, headers={"Cache-Control": "no-store", **(headers or {})},
     )
 
 
+# Rate limit check karo; limit cross ho to 429, service down ho to 503 response do.
 async def check_limit(bucket, identity, maximum):
     try:
         allowed, retry = await run_in_threadpool(consume, bucket, identity, maximum)
@@ -286,6 +305,8 @@ async def check_limit(bucket, identity, maximum):
     return None
 
 
+# Public app ka darwaza: rate limits, login/signup/Google routes, bina login requests
+# ko rokna; logged-in user ko uska apna session id milta hai.
 async def public_access(request, call_next):
     if not config.PUBLIC_APP_ORIGIN:
         return await call_next(request)
