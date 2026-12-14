@@ -30,19 +30,28 @@ from src.app import app
 class FakeLLM:
     """Stands in for Groq: records the prompt and answers with plain text."""
 
+    # Fake LLM ka setup: calls list khali se shuru hoti hai.
+    # Har invoke/stream call ke messages yahan save hote hain taa ke test prompt check kar sake.
     def __init__(self):
         self.calls = []
 
+    # Fake invoke: messages calls me save karo aur hamesha AIMessage "fake answer" wapas do.
+    # Asli Groq call nahi hota; /api wale tests isi jawab ko check karte hain.
     def invoke(self, messages):
         self.calls.append(messages)
         return AIMessage(content="fake answer")
 
+    # Fake stream: messages save karo aur jawab do chunks ("fake ", "answer") me yield karo.
+    # Streaming tests isse token-by-token jawab ka order check karte hain.
     def stream(self, messages):
         self.calls.append(messages)
         yield AIMessageChunk(content="fake ")
         yield AIMessageChunk(content="answer")
 
 
+# Fixture: Qdrant, vector store, Cohere aur LLM sab fake (MagicMock/FakeLLM), data temp folder me.
+# (handle, TestClient) wapas deta hai; handle se tests mocks set karte aur calls check karte hain.
+# Is tarah koi test asli service ya production collection ko nahi chhoota.
 @pytest.fixture
 def app_env(monkeypatch, tmp_path):
     """App with every external service faked and data dirs in a temp folder."""
@@ -80,6 +89,8 @@ def app_env(monkeypatch, tmp_path):
     return handle, TestClient(app)
 
 
+# Fixture: asli app ko uvicorn par free port pe background thread me chalao (app_env wale fakes).
+# Browser (Playwright) tests ko URL deta hai; test ke baad server band kar deta hai.
 @pytest.fixture
 def live_url(app_env):
     """The real app served by uvicorn on a free port (same fakes as app_env) for browser tests."""

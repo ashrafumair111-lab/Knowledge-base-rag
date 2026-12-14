@@ -27,6 +27,8 @@ vector_store = QdrantVectorStore(
 _collection_ready = False
 
 
+# Collection na ho to 1024-dim cosine collection banao, phir source/session_id ke keyword indexes.
+# _collection_ready flag har request par Qdrant se dobara poochhne se bachata hai.
 def ensure_collection(force: bool = False) -> None:
     """Collection + payload indexes ensure karo (per container sirf ek baar).
 
@@ -51,6 +53,8 @@ def ensure_collection(force: bool = False) -> None:
     _collection_ready = True
 
 
+# Koi bhi exception aaye to ensure_collection(force=True) chala kar call sirf ek baar dohrao.
+# Doosri baar bhi fail ho to error upar chala jata hai (retry ka loop nahi banta).
 def with_heal(call):
     """Ek Qdrant call chalao; collection gayab mile to heal karke dobara try karo."""
     try:

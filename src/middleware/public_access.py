@@ -48,6 +48,9 @@ class GoogleSignInFailed(RuntimeError):
     pass
 
 
+# Email ko trim/lowercase karke format check karo; ghalat ho to None.
+# Local aur domain hisson ki lambai aur allowed characters regex se check hote hain.
+# Lowercase isliye ke ek hi email ke alag likhne se do account na banein.
 def normalize_email(value: str) -> str | None:
     email = value.strip().lower()
     local, _, domain = email.partition("@")
@@ -60,17 +63,24 @@ def normalize_email(value: str) -> str | None:
     return email
 
 
+# Email se account id banao ("e:" + sha256 hash).
+# Asli email id me nahi dikhta; 'e:' prefix purane username se takrao rokta hai.
 def email_account(email: str) -> str:
     # Separate namespace so an email signup cannot take over a legacy username.
     return "e:" + hashlib.sha256(email.encode()).hexdigest()
 
 
+# Google user id (sub) se account id banao ("g:" + hash).
+# Email nahi, sub use hota hai jo Google par user ke liye hamesha same rehta hai.
 def google_account(subject: str) -> str:
     # Keyed by Google's stable user ID, not the email: an unverified email signup
     # for the same address must not share this account.
     return "g:" + hashlib.sha256(subject.encode()).hexdigest()
 
 
+# Invite wale account ka naam/password HMAC hash se check karo; sahi ho to naam do.
+# Shakal galat ho to foran None; anjaan naam bhi '0'*64 se compare hota hai,
+# taake compare_digest ke timing se pata na chale ke account hai ya nahi.
 def verify_password(name: str, password: str) -> str | None:
     if not re.fullmatch(r"[a-z0-9_-]{1,32}", name) or not re.fullmatch(r"[A-Za-z0-9_-]{43}", password):
         return None
@@ -79,6 +89,8 @@ def verify_password(name: str, password: str) -> str | None:
     return name if hmac.compare_digest(supplied, expected) and name in config.PUBLIC_ACCOUNT_HASHES else None
 
 
+# HTTP Basic auth header se naam/password nikaal kar verify karo.
+# API clients (curl) ke liye; 'Basic' na ho, bahut lamba ho ya base64 galat ho to None.
 def basic_account(header: str) -> str | None:
     scheme, _, value = header.partition(" ")
     if scheme.lower() != "basic" or not 1 <= len(value) <= 128:
@@ -91,6 +103,9 @@ def basic_account(header: str) -> str | None:
     return verify_password(name, password)
 
 
+# Login cookie ke liye HMAC signature banao (naam + expiry se).
+# Invite account ke message me uska password hash bhi hai - password badle to purani cookies band.
+# Registered (DynamoDB) accounts ka alag 'registered-login' message hota hai.
 def browser_signature(name: str, expires: str) -> str:
     if name in config.PUBLIC_ACCOUNT_HASHES:
         # Keep existing invite credentials and their sessions compatible.
@@ -100,6 +115,9 @@ def browser_signature(name: str, expires: str) -> str:
     return hmac.digest(config.PUBLIC_AUTH_KEY.encode(), message.encode(), "sha256").hex()
 
 
+# Login cookie check karo (format, expiry, signature); valid ho aur account
+# maujood ho to account naam do, warna None.
+# Registered account DynamoDB me dobara dekha jata hai, taake mitaya hua account login na rahe.
 async def browser_account(cookie: str) -> str | None:
     if len(cookie) > 160:
         return None
@@ -117,6 +135,9 @@ async def browser_account(cookie: str) -> str | None:
     return None
 
 
+# Sign-in ya signup HTML page banao (zaroorat ho to error message ke saath).
+# Status na diya ho to signup 200, sign-in 401; no-store taake page cache na ho.
+# Signup link aur Google button sirf tab dikhte hain jab un ki config set ho.
 def login_page(invalid=False, *, signup=False, status=None, message=""):
     return HTMLResponse(
         templates.get_template("auth.html").render(
@@ -129,6 +150,8 @@ def login_page(invalid=False, *, signup=False, status=None, message=""):
     )
 
 
+# Naam/password check karo - invite accounts HMAC se, baaki DynamoDB hash se.
+# Users table na ho ya naam/password ki shakal galat ho to False; threadpool me chalta hai.
 def authenticate(name, password):
     if name in config.PUBLIC_ACCOUNT_HASHES:
         return verify_password(name, password) is not None
@@ -139,6 +162,9 @@ def authenticate(name, password):
     return accounts.matches(accounts.get(name), password)
 
 
+# Login/signup form padho (2 KB tak), account check ya create karo, phir login cookie do.
+# Login me '@' ho to email account, warna username; ghalat form par wahi page error ke saath.
+# Kamyabi par '/' par 303 redirect; account service down ho to 503.
 async def sign_in(request, *, signup=False):
     if request.headers.get("content-type", "").split(";", 1)[0] != "application/x-www-form-urlencoded":
         return error(415, "Expected a sign-in form")
@@ -181,6 +207,8 @@ async def sign_in(request, *, signup=False):
     return set_login(RedirectResponse("/", status_code=303, headers={"Cache-Control": "no-store"}), name)
 
 
+# Response par signed login cookie lagao (LOGIN_LIFETIME tak valid).
+# Cookie 'naam.expiry.signature' hoti hai: Secure, HttpOnly aur SameSite=Strict.
 def set_login(response, name):
     expires = str(int(time.time()) + LOGIN_LIFETIME)
     response.set_cookie(LOGIN_COOKIE, f"{name}.{expires}.{browser_signature(name, expires)}",
@@ -188,10 +216,14 @@ def set_login(response, name):
     return response
 
 
+# Google sign-in ke baad wapas aane wala callback URL.
+# Ye Google Cloud Console me diye gaye redirect URL se bilkul match hona chahiye.
 def google_redirect_uri():
     return config.PUBLIC_APP_ORIGIN + "/auth/google/callback"
 
 
+# Google sign-in shuru karo: state + PKCE verifier cookie me rakho, phir Google par bhejo.
+# state CSRF se bachata hai, verifier churaye gaye code ko bekar karta hai; cookie 10 minute ki.
 def google_start():
     state, verifier = secrets.token_urlsafe(32), secrets.token_urlsafe(48)
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -207,6 +239,8 @@ def google_start():
     return response
 
 
+# Google ko code de kar id_token lo aur uske claims (user info) nikaalo.
+# Code ek hi baar chalta hai, isliye retry nahi; network/JSON ki galti GoogleSignInFailed banti hai.
 def exchange_google_code(code: str, verifier: str) -> dict:
     data = urlencode({
         "code": code, "code_verifier": verifier, "client_id": config.GOOGLE_CLIENT_ID,
@@ -226,6 +260,8 @@ def exchange_google_code(code: str, verifier: str) -> dict:
         raise GoogleSignInFailed from exc
 
 
+# Google claims (issuer, audience, expiry) check karo; sahi ho to user id (sub) do.
+# aud hamara client id na ho to token kisi aur app ka hai - tab None.
 def google_subject(claims: dict) -> str | None:
     subject = claims.get("sub")
     if (
@@ -237,6 +273,9 @@ def google_subject(claims: dict) -> str | None:
     return None
 
 
+# Google se wapas aane par state check karo, account banao aur login cookie do.
+# Account pehle se ho to create False deta hai, login phir bhi hota hai; OAuth cookie hamesha mitti hai.
+# Chhota HTML refresh page jata hai, taake Strict login cookie '/' ke saath bheji jaye.
 async def google_callback(request):
     state, _, verifier = request.cookies.get(OAUTH_COOKIE, "").partition(".")
     returned, code = request.query_params.get("state", ""), request.query_params.get("code", "")
@@ -270,12 +309,17 @@ async def google_callback(request):
     return response
 
 
+# no-store header ke saath JSON error response banao.
+# Extra headers (jaise Retry-After ya WWW-Authenticate) bhi saath jod sakte hain.
 def error(status, detail, headers=None):
     return JSONResponse(
         {"detail": detail}, status_code=status, headers={"Cache-Control": "no-store", **(headers or {})},
     )
 
 
+# Rate limit check karo; limit cross ho to 429, service down ho to 503 response do.
+# Sab theek ho to None - caller tab request aage badhata hai; 429 ke saath Retry-After.
+# DynamoDB call threadpool me chalti hai taake event loop na ruke.
 async def check_limit(bucket, identity, maximum):
     try:
         allowed, retry = await run_in_threadpool(consume, bucket, identity, maximum)
@@ -286,6 +330,9 @@ async def check_limit(bucket, identity, maximum):
     return None
 
 
+# Public app ka darwaza: har IP ki rate limit, phir login/signup/Google aur legal routes.
+# Bina login request ko sign-in page ya 401; logged-in user ka sid account ke hash se banta hai.
+# Writes par Origin check + chat/upload limits; PUBLIC_APP_ORIGIN na ho (local) to kuch nahi.
 async def public_access(request, call_next):
     if not config.PUBLIC_APP_ORIGIN:
         return await call_next(request)

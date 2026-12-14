@@ -14,6 +14,8 @@ from src.services.retrieval_service import find_docs, rerank
 logger = logging.getLogger("uvicorn.error")  # uvicorn ke saath wahi console/log
 
 
+# Sirf sahi shakal wale user/assistant messages rakho: aakhri 6, har ek 400 chars tak.
+# History client se aati hai, isliye bina check ke prompt me nahi jati aur chhoti rehti hai.
 def history_note(history: list | None) -> str:
     """Chat history ko prompt ke liye chhota text banao (follow-ups jaise 'explain it')."""
     turns = [
@@ -31,6 +33,8 @@ def history_note(history: list | None) -> str:
     return "Recent conversation (use it to resolve follow-ups like 'explain it'): " + " | ".join(lines) + " "
 
 
+# Session ke chunks dhoondo, rerank karo, phir system prompt me rules + context + history jodo.
+# Koi chunk na mile to 'no document context' note jata hai; sources chips ke liye wapas aate hain.
 def retrieve(body: AskRequest, sid: str) -> tuple[list[dict], list[str]]:
     """Search + rerank (sirf is session ke chunks) -> (LLM messages, citation sources)."""
     question = body.input
@@ -69,6 +73,8 @@ def retrieve(body: AskRequest, sid: str) -> tuple[list[dict], list[str]]:
     return messages, sources
 
 
+# Error text se 'retry in ...' wala waqt regex se nikaalo (jaise 18.5s ya 10h6m19.2s).
+# Waqt na mile to 'later' likho - user ko provider ka kachcha error nahi dikhta.
 def quota_detail(exc: Exception) -> str:
     """429 se user ko saaf wajah + intezaar ka waqt.
 
@@ -82,10 +88,14 @@ def quota_detail(exc: Exception) -> str:
     return f"The AI model's request quota is used up for now. Please try again{when}."
 
 
+# Ek SSE event ka text banao (event ka naam + JSON data).
+# Shakal: 'event: naam' line, 'data: json' line, phir khali line (block ka end).
 def sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data)}\n\n"
 
 
+# Context nikaal kar LLM se poora jawab lo; quota khatam ho to 429 do.
+# Baaki errors upar jaate hain; kamyabi par {content, sources} wapas aata hai.
 def answer(body: AskRequest, sid: str) -> dict:
     """Non-streaming answer (POST /api)."""
     messages, sources = retrieve(body, sid)
@@ -99,6 +109,9 @@ def answer(body: AskRequest, sid: str) -> dict:
     return {"content": response.text, "sources": sources}
 
 
+# LLM ka jawab token-by-token SSE events me bhejo, aakhir me sources aur done.
+# Kuch bhi bheje bina error aaye to ek baar normal invoke() se try karo.
+# Stream shuru ho chuki hoti hai, isliye galti HTTP status nahi, 'error' event ban kar jati hai.
 def stream_events(messages: list[dict], sources: list[str]):
     """SSE events: token* -> sources -> done (errors travel as an 'error' event)."""
     sent = False

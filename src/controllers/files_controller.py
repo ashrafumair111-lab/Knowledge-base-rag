@@ -11,6 +11,8 @@ from src.db import qdrant as qdrant_db
 MAX_SCROLL_PAGES = 200  # 256 chunks/page -> ~51k chunks per session, uske baad band
 
 
+# Qdrant scroll se session ke chunks 256 ke pages me padho aur har file ke chunks gino.
+# MAX_SCROLL_PAGES tak hi chalta hai, taake bahut bade session par loop atak na jaye.
 def list_session_files(sid: str) -> list[dict]:
     """Is session ki files + har file ke chunks (sirf source field padhi jati hai, text/vectors nahi)."""
     session_filter = models.Filter(
@@ -38,6 +40,8 @@ def list_session_files(sid: str) -> list[dict]:
     return [{"source": name, "chunks": counts[name]} for name in sorted(counts)]
 
 
+# GET /session/files ka jawab: sidebar ki files ki list + chat history ki key.
+# Browser ko sid khud nahi milta, sirf uske sha256 hash ke pehle 16 chars.
 def session_files(sid: str) -> dict:
     """Refresh ke baad sidebar list wapas banane ke liye.
 
@@ -47,6 +51,8 @@ def session_files(sid: str) -> dict:
     return {"files": list_session_files(sid), "session": chat_key}
 
 
+# File ke saare chunks session + source filter ke saath scroll karke lao (text bhi).
+# Chunk number se sort karke 1, 2, 3... number do; file na mile to 404.
 def session_passages(source: str, sid: str) -> dict:
     """Is session ki ek file ke passages (viewer ke liye), padhne ke order me."""
     file_filter = models.Filter(

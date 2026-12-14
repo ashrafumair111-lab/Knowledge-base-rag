@@ -21,6 +21,8 @@ logger = logging.getLogger("uvicorn.error")  # uvicorn ke saath wahi console/log
 registry_lock = threading.Lock()
 
 
+# Extension dekh kar tareeqa chuno: .pdf ke pages pypdf se, baaki file utf-8 text.
+# Kharab characters ignore hote hain; khali text ka check ingest_file karta hai.
 def extract_text(path: Path) -> str:
     """PDF se text nikaalo (pypdf) ya TXT/MD ko seedha padho."""
     if path.suffix.lower() == ".pdf":
@@ -29,6 +31,8 @@ def extract_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="ignore")
 
 
+# Qdrant count query, session_id + source dono filters ke saath.
+# Registry me file ho par Qdrant me chunks na hon, to skip nahi hota (dobara ingest).
 def source_chunk_count(source: str, sid: str) -> int:
     """Is session me is source ke kitne chunks abhi maujood hain."""
     return qdrant_db.qdrant.count(
@@ -48,6 +52,8 @@ def source_chunk_count(source: str, sid: str) -> int:
     ).count
 
 
+# Registry ka sha256 mile aur Qdrant me chunks hon tabhi skip; khali text par 400.
+# Chunks ko number aur deterministic ids milti hain, phir write_chunks, phir registry save.
 def ingest_file(path: Path, file_hash: str, sid: str) -> dict:
     """File padho -> chunks banao -> SKIP ya OVERWRITE decide karo.
 
@@ -91,6 +97,9 @@ def ingest_file(path: Path, file_hash: str, sid: str) -> dict:
 
     status = "overwritten" if key in registry else "ingested"
 
+    # Is file ke purane chunks delete karo, phir naye chunks batches me embed karke daalo.
+    # with_heal ke andar chalta hai: collection gayab ho to ban kar ek baar dobara chalta hai.
+    # Ids text se banti hain, isliye retry se duplicate chunks nahi bante.
     def write_chunks() -> None:
         # --- OVERWRITE: isi session ke is file ke purane chunks hatao ---
         # (legacy "./naam" source bhi saaf hota hai - purane fixed-PDF wale ingest ke liye)
@@ -132,6 +141,8 @@ def ingest_file(path: Path, file_hash: str, sid: str) -> dict:
     return {"status": status, "source": source, "chunks": len(docs), "sha256": file_hash}
 
 
+# Khali file par 400; bytes uploads folder me likho aur unke sha256 ke saath ingest karo.
+# Lock isi container me do uploads ko registry ek saath likhne se rokta hai.
 def ingest_bytes(filename: str, data: bytes, sid: str) -> dict:
     """Bytes ko upload dir me likh kar ingest karo (registry lock ke andar)."""
     if not data:

@@ -6,6 +6,8 @@ from src import clients, config
 from src.db import qdrant as qdrant_db
 
 
+# Qdrant me sawal ke sabse qareeb 20 chunks dhoondo, sirf isi session ke filter ke saath.
+# Filter ke bina doosre sessions ke documents bhi aa jate - isolation isi par tiki hai.
 def find_docs(question: str, sid: str) -> list:
     """Session ke andar dense search; collection gayab ho to ek baar heal karke retry."""
     search_filter = models.Filter(
@@ -21,6 +23,9 @@ def find_docs(question: str, sid: str) -> list:
     )
 
 
+# Cohere se chunks ko sawal ke hisaab se dobara score karo; top 5 se context banao.
+# Sirf SOURCE_MIN_SCORE se upar wale chunks ki files citation chips banti hain, duplicate nahi.
+# Session ki files ki list bhi note me jati hai, taake 'kya upload kiya?' ka jawab mile.
 def rerank(question: str, dense_docs: list) -> tuple[str, list[str], str]:
     """Rerank results -> (context, citation sources, file note)."""
     # --- STEP 2: RERANKING - results ko query ke against dobara score karo ---

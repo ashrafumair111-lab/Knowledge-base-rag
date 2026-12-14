@@ -14,6 +14,9 @@ class RateLimitUnavailable(RuntimeError):
     pass
 
 
+# DynamoDB client sirf ek baar banao (cache) - chhote timeouts aur 2 attempts ke saath.
+# boto3 function ke andar import hota hai, taake app import par AWS load na ho.
+# accounts module bhi yahi client use karta hai.
 @lru_cache(maxsize=1)
 def dynamo_client():
     import boto3
@@ -24,6 +27,9 @@ def dynamo_client():
     ))
 
 
+# Is minute ki window me ek hit gino; limit poori ho to (False, kitne second ruko) do.
+# Key me identity ka hash hota hai; atomic update se sab containers ki ginti ek jagah rehti hai.
+# TTL se purani windows khud mit jati hain; DynamoDB error par RateLimitUnavailable.
 def consume(bucket: str, identity: str, maximum: int) -> tuple[bool, int]:
     from botocore.exceptions import BotoCoreError, ClientError
 
