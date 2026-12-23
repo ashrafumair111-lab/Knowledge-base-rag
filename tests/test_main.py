@@ -1326,3 +1326,12 @@ def test_quota_error_is_logged_without_a_stack_flood(app_env, caplog):
     with caplog.at_level("WARNING"):
         client.post("/api/stream", json={"input": "q"})
     assert "quota" in caplog.text.lower() and "Traceback" not in caplog.text
+
+
+# Check karo ke Google ki verification file bina login khulti hai aur text bilkul sahi hai.
+# Search Console isi URL ko padh kar Lambda URL ki ownership maanta hai.
+def test_google_site_verification_is_public(signup_app):
+    _, client, _, _ = signup_app
+    response = client.get("/google3799ee74b1c9f905.html", follow_redirects=False)
+    assert response.status_code == 200
+    assert response.text == "google-site-verification: google3799ee74b1c9f905.html"
