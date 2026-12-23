@@ -362,8 +362,9 @@ async def public_access(request, call_next):
             rejection = await check_limit("login", ip, LOGIN_PER_MINUTE)
         return rejection if rejection is not None else await sign_in(request, signup=path == "/signup")
 
-    # Google's consent screen links here, so these must open without signing in.
-    if request.method == "GET" and path in LEGAL_PATHS:
+    # Google's consent screen links here and Search Console fetches the verification file,
+    # so these must open without signing in.
+    if request.method == "GET" and (path in LEGAL_PATHS or path == "/google3799ee74b1c9f905.html"):
         return await call_next(request)
 
     if request.method == "GET" and path in GOOGLE_PATHS:
